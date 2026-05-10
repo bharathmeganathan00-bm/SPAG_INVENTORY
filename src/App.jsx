@@ -12,6 +12,7 @@ import BagStock   from './pages/BagStock'
 import Analytics  from './pages/Analytics'
 import Product    from './pages/Product'
 import Customers  from './pages/Customers'
+import EMI        from './pages/EMI'
 import OnlineOrders from './pages/OnlineOrders'
 import Updates    from './pages/Updates'
 import Users      from './pages/Users'
@@ -41,6 +42,7 @@ function AppRoutes() {
         <Route path="analytics"  element={<Protected roles={['admin','manager']}><Analytics /></Protected>} />
         <Route path="product"    element={<Product />} />
         <Route path="customers"  element={<Customers />} />
+        <Route path="emi"        element={<EMI />} />
         <Route path="online"     element={<OnlineOrders />} />
         <Route path="updates"    element={<Protected roles={['admin','manager']}><Updates /></Protected>} />
         <Route path="users"      element={<Protected roles={['admin','manager']}><Users /></Protected>} />

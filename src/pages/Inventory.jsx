@@ -95,10 +95,42 @@ export default function Inventory() {
   }
 
   const isB2C = business === 'b2c'
+  const componentCategories = ['Cabinet', 'Membrane', 'Pump', 'Pre Carbon', 'Sediment', 'Post Carbon', 'Other']
 
   function EditableCell({ item, field, type='text', canEdit }) {
     const isEditing = editingCell?.id===item.id && editingCell?.field===field
     const val = item[field] ?? ''
+    
+    // Category field: show as dropdown
+    if (field === 'category') {
+      if (!canEdit) return <span>{val||'—'}</span>
+      if (isEditing) {
+        return (
+          <select
+            ref={cellRef}
+            className="input-inline"
+            defaultValue={val}
+            autoFocus
+            onBlur={e => saveCell(item.id, field, e.target.value)}
+            onKeyDown={e => {
+              if (e.key==='Enter') saveCell(item.id, field, e.target.value)
+              if (e.key==='Escape') setEditingCell(null)
+            }}
+          >
+            <option value="">Select category</option>
+            {componentCategories.map(cat => <option key={cat} value={cat}>{cat}</option>)}
+          </select>
+        )
+      }
+      return (
+        <span className="cursor-pointer hover:bg-blue-50 hover:text-blue-700 rounded px-1 transition-colors"
+          onClick={() => setEditingCell({id:item.id, field})}
+          title="Click to edit">
+          {val||<span className="text-gray-300">—</span>}
+        </span>
+      )
+    }
+    
     if (!canEdit) return <span>{type==='number'&&field.includes('price')?fmtM(val):val||'—'}</span>
     if (isEditing) {
       return (
@@ -266,7 +298,15 @@ export default function Inventory() {
         <Modal title={`Add new ${business.toUpperCase()} item`} onClose={()=>setAddModal(false)} size="lg">
           <div className="grid grid-cols-2 gap-3">
             <div className="col-span-2"><label className="label">Item name</label><input className="input" value={form.name} onChange={e=>setForm(f=>({...f,name:e.target.value}))}/></div>
-            <div><label className="label">Category</label><input className="input" value={form.category} onChange={e=>setForm(f=>({...f,category:e.target.value}))}/></div>
+            <div><label className="label">Category</label>
+              <select className="input" value={form.category} onChange={e=>setForm(f=>({...f,category:e.target.value}))}>
+                <option value="">Select category</option>
+                {componentCategories.map(cat => <option key={cat} value={cat}>{cat}</option>)}
+              </select>
+            </div>
+            {form.category === 'Other' && (
+              <div><label className="label">Custom category name</label><input className="input" placeholder="Enter custom category" value={form.category} onChange={e=>setForm(f=>({...f,category:e.target.value}))}/></div>
+            )}
             <div><label className="label">Initial qty</label><input type="number" className="input" value={form.qty} onChange={e=>setForm(f=>({...f,qty:e.target.value}))}/></div>
             <div><label className="label">Min qty</label><input type="number" className="input" value={form.min_qty} onChange={e=>setForm(f=>({...f,min_qty:e.target.value}))}/></div>
             <div><label className="label">LP ₹ (landing price)</label><input type="number" className="input" value={form.landing_price} onChange={e=>setForm(f=>({...f,landing_price:e.target.value}))}/></div>

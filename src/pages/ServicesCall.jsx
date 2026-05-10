@@ -217,6 +217,17 @@ export default function ServiceCalls() {
       return
     }
 
+    // Track current service number for next generation
+    const currentServiceNumber = selectedEnquiry.service_number || 1
+    if (currentServiceNumber < 3) {
+      // Update the enquiry to mark which service number was completed
+      // Next service will be auto-generated when due (3 months later)
+      await supabase
+        .from('call_enquiries')
+        .update({ service_number: currentServiceNumber })
+        .eq('id', selectedEnquiry.id)
+    }
+
     // The trigger will auto-update the call_enquiry and customer dates
     await logAction(user, 'service_calls', `Service completed: ${selectedEnquiry.customer_name} - ${selectedEnquiry.service_type}`)
     setShowServiceModal(false)
@@ -317,7 +328,7 @@ export default function ServiceCalls() {
     const isOverdue = new Date(dueDate) < new Date() && !['service_done', 'skipped'].includes(status)
     
     const configs = {
-      pending:          { label: 'No Action Yet', color: 'bg-red-100 text-red-700', icon: '🔴', definition: 'No call made' },
+      pending:          { label: 'No Service Call Yet', color: 'bg-red-100 text-red-700', icon: '🔴', definition: 'No call made' },
       called_no_answer: { label: 'Follow Up Needed', color: 'bg-orange-100 text-orange-700', icon: '🟠', definition: 'Called, need follow up' },
       called_callback:  { label: 'Follow Up Needed', color: 'bg-orange-100 text-orange-700', icon: '🟠', definition: 'Customer will call back' },
       confirmed:        { label: 'Confirmed', color: 'bg-yellow-100 text-yellow-700', icon: '🟡', definition: 'Agreed, awaiting completion' },
@@ -416,7 +427,7 @@ export default function ServiceCalls() {
           <div className="flex gap-2 md:gap-3 items-start">
             <div className="bg-red-100 text-red-700 px-2 md:px-3 py-1 rounded font-bold text-xs md:text-sm whitespace-nowrap">🔴 RED</div>
             <div className="text-xs md:text-sm text-gray-700">
-              <div className="font-semibold text-red-700">No Action Yet</div>
+              <div className="font-semibold text-red-700">No Service Call Yet</div>
               <div className="text-gray-600">No call has been made to this customer</div>
             </div>
           </div>

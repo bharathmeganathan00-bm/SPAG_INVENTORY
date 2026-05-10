@@ -261,7 +261,7 @@ export default function Dashboard() {
           <div className="flex-1">
             <div className="font-medium text-red-900">₹{fmtM(totalPendingAmount)} pending</div>
             <div className="text-xs text-red-700 mt-1">From <span className="font-medium">{pendingCustomers.length} customer{pendingCustomers.length>1?'s':''}</span></div>
-            <button className="btn btn-sm border-red-300 text-red-600 mt-2" onClick={()=>setShowPendingModal(true)}>View all →</button>
+            <button className="btn btn-sm border-red-300 text-red-600 mt-2" onClick={()=>navigate('/emi')}>View all →</button>
           </div>
           {pendingCustomers.length > 0 && (
             <div className="w-48 bg-white rounded-lg p-3 text-xs border border-red-100 space-y-1.5">

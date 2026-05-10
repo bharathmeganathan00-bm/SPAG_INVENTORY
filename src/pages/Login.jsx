@@ -1,12 +1,7 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
-
-const DEMOS = [
-  ['9000000001','mgr123','manager'],
-  ['9000000002','admin123','admin'],
-  ['9445937023','ravi123','technician'],
-]
+import spagImage from '../images/spag-image.png'
 
 export default function Login() {
   const [phone, setPhone]   = useState('')
@@ -23,10 +18,26 @@ export default function Login() {
   }
 
   return (
-    <div className="min-h-screen bg-gray-50 flex items-center justify-center p-4">
-      <div className="bg-white border border-gray-100 rounded-xl p-8 w-full max-w-sm">
+    <div className="min-h-screen bg-gradient-to-br from-blue-50 to-gray-100 flex items-center justify-center p-4">
+      <div className="w-full max-w-4xl">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-8 items-center">
+          {/* Image Section */}
+          <div className="hidden md:flex justify-center">
+            <img src={spagImage} alt="SPAG System" className="w-full max-w-sm rounded-xl shadow-lg"/>
+          </div>
+          {/* Form Section */}
+          <div className="bg-white border border-gray-100 rounded-xl p-8 shadow-xl">
+            <div className="mb-8">
+              <h1 className="text-3xl font-bold text-gray-900 mb-2">SPAG Inventory</h1>
+              <p className="text-xs text-gray-600 leading-relaxed">
+                Store Stock & Spare Parts Tracker for Technicians
+              </p>
+              <p className="text-xs text-gray-600 leading-relaxed">
+                Real-time Job Assignment & Service Call Management
+              </p>
+            </div>
         <h1 className="font-medium text-base mb-1">RO Inventory System</h1>
-        <p className="text-xs text-gray-500 mb-6">Service & Spare Parts Management · Kanchipuram</p>
+        <p className="text-xs text-gray-500 mb-6">Service & Spare Parts Management</p>
         <form onSubmit={handle} className="space-y-4">
           <div>
             <label className="label">Phone number</label>
@@ -43,15 +54,6 @@ export default function Login() {
             {loading ? 'Logging in…' : 'Login'}
           </button>
         </form>
-        <div className="mt-5 pt-4 border-t border-gray-100">
-          <p className="text-xs text-gray-400 mb-2">Demo accounts — click to fill:</p>
-          <div className="space-y-1">
-            {DEMOS.map(([ph,pw,role])=>(
-              <button key={ph} onClick={()=>{setPhone(ph);setPass(pw)}}
-                className="block w-full text-left text-xs bg-gray-50 hover:bg-gray-100 rounded px-2 py-1.5 transition-colors">
-                {ph} / {pw} — <span className={`badge role-${role} text-xs`}>{role}</span>
-              </button>
-            ))}
           </div>
         </div>
       </div>

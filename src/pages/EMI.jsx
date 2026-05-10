@@ -1,0 +1,743 @@
+import { useEffect, useState } from 'react'
+import { supabase } from '../lib/supabase'
+import { useAuth } from '../context/AuthContext'
+import { fmtM, fmt12, fmtD } from '../lib/utils'
+import Modal, { ModalFooter } from '../components/Modal'
+import { format, startOfMonth, endOfMonth, getDaysInMonth, getDay, subMonths, addMonths } from 'date-fns'
+
+export default function EMI() {
+  const { user } = useAuth()
+  const [customers, setCustomers] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [search, setSearch] = useState('')
+  const [sortBy, setSortBy] = useState('name')
+  const [collectedModal, setCollectedModal] = useState(null)
+  const [activeTab, setActiveTab] = useState('pending') // 'pending' or 'history'
+  const [historyData, setHistoryData] = useState([])
+  const [historySearch, setHistorySearch] = useState('')
+  const [monthDate, setMonthDate] = useState(new Date())
+  const [selectedDate, setSelectedDate] = useState(null)
+
+  useEffect(() => {
+    loadData()
+  }, [])
+
+  async function loadData() {
+    setLoading(true)
+    
+    // Fetch all service calls with pending amounts
+    const { data: serviceCalls } = await supabase
+      .from('service_calls')
+      .select('id, customer_id, pending_amount, total_amount, received_amount, call_datetime')
+      .gt('pending_amount', 0)
+      .order('call_datetime', { ascending: false })
+    
+    if (!serviceCalls || serviceCalls.length === 0) {
+      setCustomers([])
+      setLoading(false)
+    } else {
+      // Get unique customer IDs
+      const customerIds = [...new Set(serviceCalls.map(sc => sc.customer_id))]
+      
+      // Fetch customer details
+      const { data: customersData } = await supabase
+        .from('customers')
+        .select('*')
+        .eq('business_type', 'b2c')
+        .in('id', customerIds)
+      
+      if (!customersData) {
+        setCustomers([])
+      } else {
+        // Fetch all payment logs for due dates
+        const { data: paymentLogs } = await supabase
+          .from('update_log')
+          .select('*')
+          .eq('category', 'payment')
+          .order('logged_at', { ascending: true })
+        
+        // Map payment logs by customer name
+        const paymentsByCustomer = {}
+        paymentLogs?.forEach(log => {
+          const match = log.description.match(/Due (\d+) collected \((₹[^)]+)\) from (.+?)$/)
+          if (match) {
+            const customerName = match[3]
+            if (!paymentsByCustomer[customerName]) {
+              paymentsByCustomer[customerName] = []
+            }
+            paymentsByCustomer[customerName].push({
+              due_number: parseInt(match[1]),
+              amount: match[2],
+              date: log.logged_at
+            })
+          }
+        })
+
+        // Merge customer data with their latest service call amounts
+        const customerServiceMap = {}
+        serviceCalls.forEach(sc => {
+          if (!customerServiceMap[sc.customer_id]) {
+            customerServiceMap[sc.customer_id] = {
+              totalAmount: 0,
+              receivedAmount: 0,
+              pendingAmount: 0,
+              lastCallDate: sc.call_datetime
+            }
+          }
+          // Use the latest/highest amounts
+          customerServiceMap[sc.customer_id].totalAmount = Math.max(
+            customerServiceMap[sc.customer_id].totalAmount,
+            Number(sc.total_amount) || 0
+          )
+          customerServiceMap[sc.customer_id].receivedAmount = Math.max(
+            customerServiceMap[sc.customer_id].receivedAmount,
+            Number(sc.received_amount) || 0
+          )
+          customerServiceMap[sc.customer_id].pendingAmount = Math.max(
+            customerServiceMap[sc.customer_id].pendingAmount,
+            Number(sc.pending_amount) || 0
+          )
+        })
+
+        // Merge with customer info
+        const enrichedCustomers = customersData
+          .filter(c => customerServiceMap[c.id])
+          .map(c => {
+            const payments = paymentsByCustomer[c.name] || []
+            // Find service calls for this customer
+            const custServiceCalls = serviceCalls.filter(sc => sc.customer_id === c.id)
+            return {
+              ...c,
+              total_amount: customerServiceMap[c.id].totalAmount,
+              received_amount: customerServiceMap[c.id].receivedAmount,
+              pending_amount: customerServiceMap[c.id].pendingAmount,
+              initial_amount: customerServiceMap[c.id].receivedAmount,
+              payments: payments,
+              service_calls: custServiceCalls
+            }
+          })
+
+        setCustomers(enrichedCustomers)
+      }
+    }
+
+    // Load EMI history from update_log
+    const { data: paymentLogs } = await supabase
+      .from('update_log')
+      .select('*')
+      .eq('category', 'payment')
+      .order('logged_at', { ascending: false })
+    
+    if (paymentLogs) {
+      // Fetch customer details for each payment log
+      const customerIds = new Set()
+      paymentLogs.forEach(log => {
+        const match = log.description.match(/from (.+?)$/)
+        if (match) customerIds.add(match[1])
+      })
+      
+      if (customerIds.size > 0) {
+        const { data: customersData } = await supabase
+          .from('customers')
+          .select('id, name, mobile, business_type')
+        
+        const customerMap = {}
+        customersData?.forEach(c => {
+          customerMap[c.name] = c
+        })
+        
+        setHistoryData(paymentLogs.map(log => {
+          const match = log.description.match(/Due (\d+) collected \((₹[^)]+)\) from (.+?)$/)
+          const customerName = match ? match[3] : 'Unknown'
+          const customer = customerMap[customerName] || { name: customerName, mobile: '', business_type: 'b2c' }
+          return {
+            ...log,
+            due_number: match ? parseInt(match[1]) : 0,
+            amount: match ? match[2] : '₹0',
+            customer_name: customerName,
+            customer_mobile: customer.mobile || ''
+          }
+        }))
+      }
+    }
+    
+    setLoading(false)
+  }
+
+  // Calculate due amounts
+  const getEMIDues = (customer) => {
+    const totalAmount = Number(customer.total_amount) || 0
+    const initialAmount = Number(customer.initial_amount) || 0
+    const pendingAmount = totalAmount - initialAmount
+    const duePerInstallment = pendingAmount / 3
+
+    return {
+      totalAmount,
+      initialAmount,
+      pendingAmount,
+      due1: duePerInstallment,
+      due2: duePerInstallment,
+      due3: duePerInstallment
+    }
+  }
+
+  // Calculate next due date and days since first payment
+  const getPaymentStatus = (customer) => {
+    const payments = customer.payments || []
+    if (payments.length === 0) {
+      return { 
+        firstPaymentDate: null, 
+        daysSinceFirstPayment: null, 
+        nextDueDate: null,
+        daysUntilDue: null
+      }
+    }
+
+    const firstPayment = payments[0]
+    const firstPaymentDate = new Date(firstPayment.date)
+    const today = new Date()
+    const daysSinceFirstPayment = Math.floor((today - firstPaymentDate) / (1000 * 60 * 60 * 24))
+    
+    // Assume 30 days between each due payment
+    const daysBetweenDues = 30
+    const lastPaymentNum = payments.length
+    const nextDueNum = lastPaymentNum + 1
+    
+    if (nextDueNum <= 3) {
+      const nextDueDate = new Date(firstPaymentDate)
+      nextDueDate.setDate(nextDueDate.getDate() + (daysBetweenDues * (nextDueNum - 1)))
+      const daysUntilDue = Math.ceil((nextDueDate - today) / (1000 * 60 * 60 * 24))
+      
+      return {
+        firstPaymentDate: format(firstPaymentDate, 'dd MMM yy'),
+        daysSinceFirstPayment,
+        nextDueDate: format(nextDueDate, 'dd MMM yy'),
+        daysUntilDue: daysUntilDue > 0 ? daysUntilDue : 0,
+        nextDueNum
+      }
+    }
+
+    return {
+      firstPaymentDate: format(firstPaymentDate, 'dd MMM yy'),
+      daysSinceFirstPayment,
+      nextDueDate: 'All paid',
+      daysUntilDue: 0,
+      nextDueNum: null
+    }
+  }
+
+  // Mark due as collected
+  async function markDueCollected() {
+    if (!collectedModal) return
+    
+    const { customerId, customerName, dueNumber, dueAmount } = collectedModal
+    
+    // Get the service call for this customer
+    const { data: serviceCall } = await supabase
+      .from('service_calls')
+      .select('id, received_amount, total_amount')
+      .eq('customer_id', customerId)
+      .gt('pending_amount', 0)
+      .order('call_datetime', { ascending: false })
+      .limit(1)
+      .single()
+    
+    if (!serviceCall) return
+    
+    const newReceivedAmount = Number(serviceCall.received_amount || 0) + dueAmount
+    const newPendingAmount = Number(serviceCall.total_amount) - newReceivedAmount
+    
+    await supabase.from('service_calls').update({
+      received_amount: newReceivedAmount,
+      pending_amount: Math.max(0, newPendingAmount),
+      status: newPendingAmount <= 0 ? 'complete' : 'pending',
+      completed_at: newPendingAmount <= 0 ? new Date().toISOString() : null,
+      completed_by_name: newPendingAmount <= 0 ? user.name : null,
+    }).eq('id', serviceCall.id)
+    
+    await supabase.from('update_log').insert({
+      by_user_id: user.id, by_name: user.name, by_role: user.role,
+      category: 'payment', description: `Due ${dueNumber} collected (${fmtM(dueAmount)}) from ${customerName}`
+    })
+    
+    setCollectedModal(null)
+    loadData()
+  }
+
+  // Filter and sort
+  const filtered = customers
+    .filter(c => 
+      c.name.toLowerCase().includes(search.toLowerCase()) || 
+      c.mobile.includes(search)
+    )
+    .sort((a, b) => {
+      if (sortBy === 'name') return a.name.localeCompare(b.name)
+      if (sortBy === 'pending') {
+        const aEmi = getEMIDues(a)
+        const bEmi = getEMIDues(b)
+        return bEmi.pendingAmount - aEmi.pendingAmount
+      }
+      return 0
+    })
+
+  if (loading) return <div className="text-center py-8">Loading...</div>
+
+  return (
+    <div>
+      <div className="flex items-center justify-between mb-4">
+        <h1 className="page-title mb-0">EMI Management</h1>
+        <div className="flex gap-2 bg-gray-100 p-1 rounded-lg">
+          <button
+            onClick={() => setActiveTab('pending')}
+            className={`px-4 py-2 rounded-md font-medium transition ${
+              activeTab === 'pending'
+                ? 'bg-brand text-white'
+                : 'text-gray-600 hover:bg-gray-200'
+            }`}
+          >
+            Pending
+          </button>
+          <button
+            onClick={() => setActiveTab('history')}
+            className={`px-4 py-2 rounded-md font-medium transition ${
+              activeTab === 'history'
+                ? 'bg-brand text-white'
+                : 'text-gray-600 hover:bg-gray-200'
+            }`}
+          >
+            History
+          </button>
+        </div>
+      </div>
+
+      {/* Search and Filter */}
+      <div className="card mb-4 flex flex-col md:flex-row gap-3 items-stretch md:items-center">
+        <input
+          type="text"
+          placeholder="Search customer name or mobile..."
+          className="input flex-1"
+          value={activeTab === 'pending' ? search : historySearch}
+          onChange={e => activeTab === 'pending' ? setSearch(e.target.value) : setHistorySearch(e.target.value)}
+        />
+        {activeTab === 'pending' && (
+          <select 
+            className="input" 
+            value={sortBy}
+            onChange={e => setSortBy(e.target.value)}
+          >
+            <option value="name">Sort by Name</option>
+            <option value="pending">Sort by Pending Amount</option>
+          </select>
+        )}
+      </div>
+
+      {activeTab === 'pending' ? (
+        <>
+          {/* Pending EMI Tab */}
+
+      {/* Summary Stats */}
+      <div className="grid grid-cols-1 md:grid-cols-4 gap-3 mb-4">
+        <div className="card bg-blue-50 border-l-4 border-blue-500">
+          <div className="text-xs text-gray-600">Total Pending Customers</div>
+          <div className="text-2xl font-bold text-blue-600">{filtered.length}</div>
+        </div>
+        <div className="card bg-green-50 border-l-4 border-green-500">
+          <div className="text-xs text-gray-600">Total Amount</div>
+          <div className="text-2xl font-bold text-green-600">
+            {fmtM(filtered.reduce((a, c) => a + (Number(c.total_amount) || 0), 0))}
+          </div>
+        </div>
+        <div className="card bg-orange-50 border-l-4 border-orange-500">
+          <div className="text-xs text-gray-600">Total Initial Paid</div>
+          <div className="text-2xl font-bold text-orange-600">
+            {fmtM(filtered.reduce((a, c) => a + (Number(c.initial_amount) || 0), 0))}
+          </div>
+        </div>
+        <div className="card bg-red-50 border-l-4 border-red-500">
+          <div className="text-xs text-gray-600">Total Pending</div>
+          <div className="text-2xl font-bold text-red-600">
+            {fmtM(filtered.reduce((a, c) => {
+              const emi = getEMIDues(c)
+              return a + emi.pendingAmount
+            }, 0))}
+          </div>
+        </div>
+      </div>
+
+      {/* EMI Table */}
+      <div className="card overflow-auto">
+        {filtered.length === 0 ? (
+          <div className="text-center py-8 text-gray-400">
+            {search ? 'No customers match your search' : 'No pending customers yet'}
+          </div>
+        ) : (
+          <table className="w-full text-xs min-w-max">
+            <thead>
+              <tr className="border-b border-gray-200 bg-gray-50">
+                <th className="th">Customer Name</th>
+                <th className="th">Mobile</th>
+                <th className="th">Area</th>
+                <th className="th">Total Amount</th>
+                <th className="th">Initial Paid</th>
+                <th className="th">Pending</th>
+                <th className="th">Timeline</th>
+                <th className="th">Due 1 (₹)</th>
+                <th className="th">Due 2 (₹)</th>
+                <th className="th">Due 3 (₹)</th>
+                <th className="th">Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filtered.map(customer => {
+                const emi = getEMIDues(customer)
+                const paymentStatus = getPaymentStatus(customer)
+                
+                // Determine the most critical timeline to show
+                let timelineDisplay = ''
+                let timelineColor = ''
+                
+                if (paymentStatus.firstPaymentDate === null) {
+                  // No payment yet - show days since purchase
+                  const firstServiceCall = customer.service_calls?.[0]
+                  if (firstServiceCall) {
+                    const callDate = new Date(firstServiceCall.call_datetime)
+                    const today = new Date()
+                    const daysSincePurchase = Math.floor((today - callDate) / (1000 * 60 * 60 * 24))
+                    timelineDisplay = `${daysSincePurchase}d since purchase`
+                    timelineColor = daysSincePurchase > 30 ? 'text-red-600 font-bold' : 'text-amber-600'
+                  }
+                } else if (paymentStatus.nextDueDate === 'All paid') {
+                  timelineDisplay = 'All Paid'
+                  timelineColor = 'text-green-600 font-bold'
+                } else {
+                  // Show days until next due (most critical)
+                  if (paymentStatus.daysUntilDue <= 0) {
+                    timelineDisplay = '🔴 Overdue'
+                    timelineColor = 'text-red-600 font-bold'
+                  } else if (paymentStatus.daysUntilDue <= 5) {
+                    timelineDisplay = `${paymentStatus.daysUntilDue}d until due`
+                    timelineColor = 'text-red-600 font-bold'
+                  } else {
+                    timelineDisplay = `${paymentStatus.daysUntilDue}d until due`
+                    timelineColor = 'text-blue-600'
+                  }
+                }
+                
+                return (
+                  <tr key={customer.id} className="border-b border-gray-100 hover:bg-blue-50 transition">
+                    <td className="td font-medium text-gray-800">{customer.name}</td>
+                    <td className="td">{customer.mobile}</td>
+                    <td className="td">{customer.area}</td>
+                    <td className="td font-semibold text-blue-600">{fmtM(emi.totalAmount)}</td>
+                    <td className="td text-green-600 font-semibold">{fmtM(emi.initialAmount)}</td>
+                    <td className="td text-red-600 font-bold">{fmtM(emi.pendingAmount)}</td>
+                    <td className={`td font-medium ${timelineColor}`}>{timelineDisplay}</td>
+                    <td className="td bg-orange-50 font-semibold cursor-pointer hover:bg-orange-100" onClick={() => setCollectedModal({customerId: customer.id, customerName: customer.name, dueNumber: 1, dueAmount: emi.due1})}>{fmtM(emi.due1)}</td>
+                    <td className="td bg-yellow-50 font-semibold cursor-pointer hover:bg-yellow-100" onClick={() => setCollectedModal({customerId: customer.id, customerName: customer.name, dueNumber: 2, dueAmount: emi.due2})}>{fmtM(emi.due2)}</td>
+                    <td className="td bg-red-50 font-semibold cursor-pointer hover:bg-red-100" onClick={() => setCollectedModal({customerId: customer.id, customerName: customer.name, dueNumber: 3, dueAmount: emi.due3})}>{fmtM(emi.due3)}</td>
+                    <td className="td">
+                      <span className="badge badge-warn text-xs">Pending</span>
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        )}
+      </div>
+
+      {/* Mobile View */}
+      <div className="md:hidden space-y-3">
+        {filtered.length === 0 ? (
+          <div className="card text-center py-8 text-gray-400">
+            {search ? 'No customers match your search' : 'No pending customers yet'}
+          </div>
+        ) : (
+          filtered.map(customer => {
+            const emi = getEMIDues(customer)
+            const paymentStatus = getPaymentStatus(customer)
+            return (
+              <div key={customer.id} className="card border-l-4 border-orange-400">
+                <div className="mb-3 pb-3 border-b">
+                  <div className="font-bold text-gray-900">{customer.name}</div>
+                  <div className="text-xs text-gray-600 mt-1">📞 {customer.mobile} · 📍 {customer.area}</div>
+                </div>
+                
+                <div className="grid grid-cols-2 gap-3 mb-3">
+                  <div className="bg-blue-50 p-2 rounded">
+                    <div className="text-xs text-gray-600">Total</div>
+                    <div className="font-bold text-blue-600">{fmtM(emi.totalAmount)}</div>
+                  </div>
+                  <div className="bg-green-50 p-2 rounded">
+                    <div className="text-xs text-gray-600">Initial Paid</div>
+                    <div className="font-bold text-green-600">{fmtM(emi.initialAmount)}</div>
+                  </div>
+                  <div className="bg-red-50 p-2 rounded col-span-2">
+                    <div className="text-xs text-gray-600">Pending Amount</div>
+                    <div className="font-bold text-red-600">{fmtM(emi.pendingAmount)}</div>
+                  </div>
+                </div>
+
+                {/* Payment Status */}
+                <div className="bg-gray-50 p-3 rounded mb-3">
+                  <div className="text-xs font-bold text-gray-700 mb-2">Timeline</div>
+                  {(() => {
+                    let timelineDisplay = ''
+                    let timelineColor = ''
+                    
+                    if (paymentStatus.firstPaymentDate === null) {
+                      const firstServiceCall = customer.service_calls?.[0]
+                      if (firstServiceCall) {
+                        const callDate = new Date(firstServiceCall.call_datetime)
+                        const today = new Date()
+                        const daysSincePurchase = Math.floor((today - callDate) / (1000 * 60 * 60 * 24))
+                        timelineDisplay = `${daysSincePurchase}d since purchase`
+                        timelineColor = daysSincePurchase > 30 ? 'text-red-600 font-bold' : 'text-amber-600'
+                      }
+                    } else if (paymentStatus.nextDueDate === 'All paid') {
+                      timelineDisplay = 'All Paid ✓'
+                      timelineColor = 'text-green-600 font-bold'
+                    } else {
+                      if (paymentStatus.daysUntilDue <= 0) {
+                        timelineDisplay = '🔴 Overdue'
+                        timelineColor = 'text-red-600 font-bold'
+                      } else if (paymentStatus.daysUntilDue <= 5) {
+                        timelineDisplay = `${paymentStatus.daysUntilDue}d until due`
+                        timelineColor = 'text-red-600 font-bold'
+                      } else {
+                        timelineDisplay = `${paymentStatus.daysUntilDue}d until due`
+                        timelineColor = 'text-blue-600'
+                      }
+                    }
+                    
+                    return <div className={`text-sm font-bold ${timelineColor}`}>{timelineDisplay}</div>
+                  })()}
+                </div>
+
+                <div className="bg-gray-50 p-3 rounded">
+                  <div className="text-xs font-bold text-gray-700 mb-2">EMI Installments (3 Equal Dues)</div>
+                  <div className="space-y-2">
+                    <div className="flex justify-between items-center text-sm">
+                      <span className="text-gray-600">Due 1:</span>
+                      <span className="font-bold bg-orange-100 text-orange-700 px-2 py-1 rounded cursor-pointer hover:bg-orange-200" onClick={() => setCollectedModal({customerId: customer.id, customerName: customer.name, dueNumber: 1, dueAmount: emi.due1})}>{fmtM(emi.due1)}</span>
+                    </div>
+                    <div className="flex justify-between items-center text-sm">
+                      <span className="text-gray-600">Due 2:</span>
+                      <span className="font-bold bg-yellow-100 text-yellow-700 px-2 py-1 rounded cursor-pointer hover:bg-yellow-200" onClick={() => setCollectedModal({customerId: customer.id, customerName: customer.name, dueNumber: 2, dueAmount: emi.due2})}>{fmtM(emi.due2)}</span>
+                    </div>
+                    <div className="flex justify-between items-center text-sm">
+                      <span className="text-gray-600">Due 3:</span>
+                      <span className="font-bold bg-red-100 text-red-700 px-2 py-1 rounded cursor-pointer hover:bg-red-200" onClick={() => setCollectedModal({customerId: customer.id, customerName: customer.name, dueNumber: 3, dueAmount: emi.due3})}>{fmtM(emi.due3)}</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )
+          })
+        )}
+      </div>
+        </>
+      ) : (
+        <>
+          {/* EMI History Tab */}
+          <div className="space-y-4">
+            {(() => {
+              const year  = monthDate.getFullYear()
+              const month = monthDate.getMonth()
+              const daysInMonth    = getDaysInMonth(monthDate)
+              const firstDayOfWeek = getDay(startOfMonth(monthDate))
+              const todayStr       = format(new Date(),'yyyy-MM-dd')
+              const DAYS = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat']
+              const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']
+
+              // Group history by date
+              const byDate = {}
+              historyData.forEach(h => { 
+                const d = h.logged_at.split('T')[0]
+                if(!byDate[d]) byDate[d] = []
+                byDate[d].push(h)
+              })
+
+              const selectedDateData = selectedDate ? byDate[selectedDate] : []
+
+              return (
+                <>
+                  {/* Calendar */}
+                  <div className="card">
+                    <div className="flex items-center justify-between mb-3">
+                      <h3 className="text-sm font-medium">Collection Calendar</h3>
+                      <div className="flex gap-2">
+                        <button className="btn btn-sm" onClick={()=>{setMonthDate(m=>subMonths(m,1));setSelectedDate(null)}}>← Prev</button>
+                        <span className="font-medium text-sm min-w-[100px] text-center">{MONTHS[month]} {year}</span>
+                        <button className="btn btn-sm" onClick={()=>{setMonthDate(m=>addMonths(m,1));setSelectedDate(null)}}>Next →</button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-7 gap-1 mb-1">
+                      {DAYS.map(d=><div key={d} className="text-center text-xs text-gray-400 font-medium py-1">{d}</div>)}
+                    </div>
+
+                    <div className="grid grid-cols-7 gap-1 mb-4">
+                      {Array.from({length:firstDayOfWeek}).map((_,i)=><div key={`e${i}`}/>)}
+                      {Array.from({length:daysInMonth}).map((_,i)=>{
+                        const day     = i+1
+                        const dateStr = `${year}-${String(month+1).padStart(2,'0')}-${String(day).padStart(2,'0')}`
+                        const hasData = !!byDate[dateStr]
+                        const isToday = dateStr===todayStr
+                        const isSel   = dateStr===selectedDate
+                        const count   = hasData ? byDate[dateStr].length : 0
+                        return (
+                          <button key={day} onClick={()=>{setSelectedDate(isSel?null:dateStr)}}
+                            className={`relative p-2 rounded-lg text-center text-xs transition-all ${
+                              isSel    ? 'bg-purple-600 text-white font-medium' :
+                              hasData  ? 'bg-purple-50 text-purple-700 font-medium hover:bg-purple-100 border border-purple-200' :
+                              isToday  ? 'border border-purple-500 text-gray-600 hover:bg-gray-50' :
+                              'text-gray-400 hover:bg-gray-50'
+                            }`}>
+                            <div>{day}</div>
+                            {hasData && <div className="text-center mt-0.5" style={{fontSize:'9px',color:isSel?'rgba(255,255,255,0.8)':'#7c3aed'}}>{count}</div>}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Selected Date Details */}
+                  {selectedDate && selectedDateData.length > 0 && (
+                    <div className="card">
+                      <div className="text-sm font-medium mb-3 pb-2 border-b">
+                        Collections on {selectedDate} <span className="text-gray-400 font-normal text-xs">({selectedDateData.length} total)</span>
+                      </div>
+                      <div className="space-y-2">
+                        {selectedDateData.map((item, idx) => (
+                          <div key={idx} className="flex gap-3 py-2 border-b border-gray-50 last:border-0">
+                            <div className="w-2 h-2 rounded-full flex-shrink-0 mt-1.5 bg-purple-600"/>
+                            <div className="flex-1">
+                              <div className="text-xs font-medium">{item.customer_name} - Due {item.due_number} collected</div>
+                              <div className="text-xs text-gray-600 mt-0.5">{item.amount} by {item.by_name} ({item.by_role})</div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </>
+              )
+            })()}
+
+            {/* History Stats */}
+            {(() => {
+              const allTimeTotal = historyData.reduce((sum, item) => {
+                const amountStr = item.amount.replace('₹', '').replace(',', '')
+                return sum + (Number(amountStr) || 0)
+              }, 0)
+              const currentMonth = new Date().toISOString().slice(0, 7)
+              const monthlyData = historyData.filter(item => item.logged_at.startsWith(currentMonth))
+              const monthlyTotal = monthlyData.reduce((sum, item) => {
+                const amountStr = item.amount.replace('₹', '').replace(',', '')
+                return sum + (Number(amountStr) || 0)
+              }, 0)
+
+              return (
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mb-4">
+                  <div className="card bg-purple-50 border-l-4 border-purple-500">
+                    <div className="text-xs text-gray-600">Total Collections (All Time)</div>
+                    <div className="text-2xl font-bold text-purple-600">{fmtM(allTimeTotal)}</div>
+                  </div>
+                  <div className="card bg-blue-50 border-l-4 border-blue-500">
+                    <div className="text-xs text-gray-600">This Month Collections</div>
+                    <div className="text-2xl font-bold text-blue-600">{fmtM(monthlyTotal)}</div>
+                  </div>
+                  <div className="card bg-green-50 border-l-4 border-green-500">
+                    <div className="text-xs text-gray-600">Total Transactions</div>
+                    <div className="text-2xl font-bold text-green-600">{historyData.length}</div>
+                  </div>
+                </div>
+              )
+            })()}
+
+            {/* History Table */}
+            <div className="card overflow-auto">
+              {(() => {
+                const filtered = historyData.filter(item =>
+                  item.customer_name.toLowerCase().includes(historySearch.toLowerCase()) ||
+                  item.customer_mobile.includes(historySearch)
+                )
+                return (
+                  <>
+                    {filtered.length === 0 ? (
+                      <div className="text-center py-8 text-gray-400">
+                        {historySearch ? 'No history matches your search' : 'No collection history yet'}
+                      </div>
+                    ) : (
+                      <table className="w-full text-xs min-w-max">
+                        <thead>
+                          <tr className="border-b border-gray-200 bg-gray-50">
+                            <th className="th">Date & Time</th>
+                            <th className="th">Customer Name</th>
+                            <th className="th">Mobile</th>
+                            <th className="th">Due #</th>
+                            <th className="th">Amount</th>
+                            <th className="th">Collected By</th>
+                            <th className="th">Role</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {filtered.map((item, idx) => (
+                            <tr key={idx} className="border-b border-gray-100 hover:bg-purple-50 transition">
+                              <td className="td text-gray-500">{fmt12(item.logged_at)}</td>
+                              <td className="td font-medium">{item.customer_name}</td>
+                              <td className="td">{item.customer_mobile || '—'}</td>
+                              <td className="td text-center bg-orange-50 font-semibold">
+                                <span className="badge bg-orange-100 text-orange-700">Due {item.due_number}</span>
+                              </td>
+                              <td className="td font-bold text-green-600">{item.amount}</td>
+                              <td className="td">{item.by_name}</td>
+                              <td className="td"><span className={`badge role-${item.by_role}`}>{item.by_role}</span></td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
+                  </>
+                )
+              })()}
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* Collected Modal */}
+      {collectedModal && (
+        <Modal title="Mark Payment Collected" onClose={() => setCollectedModal(null)} size="sm">
+          <div className="space-y-4">
+            <div className="bg-blue-50 border border-blue-200 rounded-lg p-3">
+              <div className="text-xs text-gray-600">Customer</div>
+              <div className="text-sm font-bold text-blue-600">{collectedModal.customerName}</div>
+            </div>
+            
+            <div className="grid grid-cols-2 gap-3">
+              <div className="bg-orange-50 border border-orange-200 rounded-lg p-3 text-center">
+                <div className="text-xs text-gray-600">Due Number</div>
+                <div className="text-lg font-bold text-orange-600">Due {collectedModal.dueNumber}</div>
+              </div>
+              <div className="bg-green-50 border border-green-200 rounded-lg p-3 text-center">
+                <div className="text-xs text-gray-600">Amount</div>
+                <div className="text-lg font-bold text-green-600">{fmtM(collectedModal.dueAmount)}</div>
+              </div>
+            </div>
+
+            <div className="bg-gray-50 rounded-lg p-3 text-xs text-gray-600">
+              ✓ This payment will be marked as collected and added to the customer's received amount.
+            </div>
+          </div>
+          
+          <ModalFooter>
+            <button className="btn" onClick={() => setCollectedModal(null)}>Cancel</button>
+            <button className="btn-primary rounded-lg px-4 py-1.5 text-sm" onClick={markDueCollected}>✓ Collected</button>
+          </ModalFooter>
+        </Modal>
+      )}
+    </div>
+  )
+}

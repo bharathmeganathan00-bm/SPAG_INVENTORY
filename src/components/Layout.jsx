@@ -3,6 +3,7 @@ import { useAuth } from '../context/AuthContext'
 import { useBusiness } from '../context/BusinessContext'
 import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
+import spagImage from '../images/spag-image.png'
 
 const NAV = [
   { to:'/',            label:'Dashboard',    icon:'▦', roles:['admin','manager','technician'] },
@@ -14,6 +15,7 @@ const NAV = [
   { to:'/analytics',   label:'Analytics',    icon:'◉', roles:['manager'] },
   { to:'/product',     label:'Product',      icon:'◈', roles:['admin','manager','technician'] },
   { to:'/customers',   label:'Customers',    icon:'👥', roles:['admin','manager','technician'] },
+  { to:'/emi',         label:'EMI',          icon:'💳', roles:['admin','manager'] },
   { to:'/online',      label:'Online Orders',icon:'🛒', roles:['admin','manager','technician'] },
   { to:'/updates',     label:'Updates',      icon:'◑', roles:['admin','manager'] },
   { to:'/users',       label:'Users',        icon:'👤', roles:['admin','manager'] },
@@ -52,7 +54,10 @@ export default function Layout() {
   const SideContent = () => (
     <>
       <div className="px-4 py-3 border-b border-gray-100">
-        <div className="font-medium text-sm">RO Inventory</div>
+        <div className="flex items-center gap-2 mb-2">
+          <img src={spagImage} alt="SPAG" className="w-6 h-6 object-contain" />
+          <div className="font-medium text-sm">RO Inventory</div>
+        </div>
         <div className="text-xs text-gray-500 mt-0.5">{user.name}</div>
         <span className={`badge role-${user.role} mt-1 text-xs`}>{user.role}</span>
       </div>

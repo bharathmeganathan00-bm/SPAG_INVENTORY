@@ -32,7 +32,9 @@ export default function Customers() {
   const [statusModal, setStatusModal] = useState(null)
   const [payModal, setPayModal]   = useState(null)
   const [purifierModal, setPurifierModal] = useState(null)
-  const [form, setForm]           = useState({ name:'', mobile:'', address:'', area:'', business_type:'b2c', source:'offline', since: new Date().toISOString().split('T')[0], purifier_model_id:'', total_amount:'', pending_amount:'' })
+  const [components, setComponents] = useState([])
+  const [componentCategories, setComponentCategories] = useState(['Cabinet', 'Membrane', 'Pump', 'Pre Carbon', 'Sediment', 'Post Carbon'])
+  const [form, setForm]           = useState({ name:'', mobile:'', address:'', area:'', business_type:'b2c', source:'offline', since: new Date().toISOString().split('T')[0], cabinet:'', membrane:'', pump:'', pre_carbon:'', sediment:'', post_carbon:'', alkaline:false, copper:false, customComponents:{}, total_amount:'', initial_amount:'', pending_amount:'' })
   const canEdit     = user.role === 'admin' || user.role === 'manager'
   const canSeeNotes = user.role !== 'technician'
 
@@ -41,6 +43,15 @@ export default function Customers() {
   async function load() {
     const { data: modelsData } = await supabase.from('purifier_models').select('*')
     setPurifierModels(modelsData || [])
+    
+    // Load all component categories from stock table (including custom ones)
+    const { data: allStockData } = await supabase.from('stock').select('category').eq('business', 'b2c')
+    const uniqueCategories = [...new Set(allStockData?.map(s => s.category).filter(Boolean) || ['Cabinet', 'Membrane', 'Pump', 'Pre Carbon', 'Sediment', 'Post Carbon'])].sort()
+    setComponentCategories(uniqueCategories)
+    
+    // Load components from stock table - all categories
+    const { data: stockData } = await supabase.from('stock').select('*').eq('business', 'b2c')
+    setComponents(stockData || [])
 
     // Fetch all customers with pagination since Supabase limits to 1000 per query
     let allCustomers = []
@@ -110,16 +121,43 @@ export default function Customers() {
 
   async function addCustomer() {
     if (!form.name || !form.mobile) return
-    const { data: newCust } = await supabase.from('customers').insert({ name: form.name, mobile: form.mobile, address: form.address, area: form.area, business_type: activeTab, source: form.source || 'offline', status:'pending', since: form.since, purifier_model_id: form.purifier_model_id || null }).select().single()
     
-    if (newCust && (form.total_amount || form.pending_amount)) {
+    // Calculate pending amount: total - initial
+    const totalAmt = Number(form.total_amount) || 0
+    const initialAmt = Number(form.initial_amount) || 0
+    const pendingAmt = totalAmt - initialAmt
+    
+    const { data: newCust } = await supabase.from('customers').insert({ 
+      name: form.name, 
+      mobile: form.mobile, 
+      address: form.address, 
+      area: form.area, 
+      business_type: activeTab, 
+      source: form.source || 'offline', 
+      status:'pending', 
+      since: form.since, 
+      cabinet: form.cabinet || null,
+      membrane: form.membrane || null,
+      pump: form.pump || null,
+      pre_carbon: form.pre_carbon || null,
+      sediment: form.sediment || null,
+      post_carbon: form.post_carbon || null,
+      alkaline: form.alkaline || false,
+      copper: form.copper || false,
+      custom_components: form.customComponents,
+      total_amount: totalAmt,
+      initial_amount: initialAmt,
+      pending_amount: pendingAmt
+    }).select().single()
+    
+    if (newCust && totalAmt > 0) {
       await supabase.from('service_calls').insert({
         customer_id: newCust.id,
         call_datetime: new Date().toISOString(),
-        total_amount: Number(form.total_amount) || 0,
-        received_amount: Number(form.total_amount) - Number(form.pending_amount) || 0,
-        pending_amount: Number(form.pending_amount) || 0,
-        status: Number(form.pending_amount) > 0 ? 'pending' : 'complete',
+        total_amount: totalAmt,
+        received_amount: initialAmt,
+        pending_amount: pendingAmt,
+        status: pendingAmt > 0 ? 'pending' : 'complete',
         payment_mode: 'CASH'
       })
     }
@@ -129,7 +167,7 @@ export default function Customers() {
       category: 'customer', description: `New ${activeTab.toUpperCase()} customer added: ${form.name}`
     })
     setAddModal(false)
-    setForm({ name:'', mobile:'', address:'', area:'', business_type:activeTab, source:'offline', since: new Date().toISOString().split('T')[0], purifier_model_id:'', total_amount:'', pending_amount:'' })
+    setForm({ name:'', mobile:'', address:'', area:'', business_type:activeTab, source:'offline', since: new Date().toISOString().split('T')[0], cabinet:'', membrane:'', pump:'', pre_carbon:'', sediment:'', post_carbon:'', alkaline:false, copper:false, customComponents:{}, total_amount:'', initial_amount:'', pending_amount:'' })
     load()
   }
 
@@ -253,6 +291,27 @@ export default function Customers() {
       by_user_id: user.id, by_name: user.name, by_role: user.role,
       category: 'customer', description: `Deleted purifier from ${profile.cust.name}`
     })
+    await openProfile(profile.cust.id)
+  }
+
+  // Mark a purifier service due as complete
+  async function markDueComplete(purifierId, dueNumber) {
+    if (!profile) return
+    const purifier = profile.purifs.find(p => p.id === purifierId)
+    if (!purifier) return
+    
+    // Update done_count in purifier
+    const newDoneCount = Math.min(dueNumber, purifier.total_services)
+    await supabase.from('purifiers').update({
+      done_count: newDoneCount,
+      last_service_date: new Date().toISOString().split('T')[0]
+    }).eq('id', purifierId)
+    
+    await supabase.from('update_log').insert({
+      by_user_id: user.id, by_name: user.name, by_role: user.role,
+      category: 'customer', description: `Marked Due ${dueNumber} complete for ${purifier.model_name} (${purifier.serial_no})`
+    })
+    
     await openProfile(profile.cust.id)
   }
 
@@ -528,22 +587,59 @@ export default function Customers() {
             </div>
             <div><label className="label">Customer since</label><input type="date" className="input" value={form.since} onChange={e=>setForm(f=>({...f,since:e.target.value}))}/></div>
             <div className="col-span-2"><label className="label">Address</label><input className="input" value={form.address} onChange={e=>setForm(f=>({...f,address:e.target.value}))}/></div>
-            <div>
-              <label className="label">Purifier Model (optional)</label>
-              <select className="input" value={form.purifier_model_id} onChange={e=>setForm(f=>({...f,purifier_model_id:e.target.value}))}>
-                <option value="">Select Model</option>
-                {purifierModels.map(m=><option key={m.id} value={m.id}>{m.name}</option>)}
-              </select>
+            
+            {/* Components Selection */}
+            <div className="col-span-2"><label className="label font-bold text-sm">Purifier Components</label></div>
+            
+            {/* Standard Components */}
+            {['Cabinet', 'Membrane', 'Pump', 'Pre Carbon', 'Sediment', 'Post Carbon'].map(category => (
+              components.some(c => c.category === category) && (
+                <div key={category}>
+                  <label className="label">{category}</label>
+                  <select className="input" value={form[category.toLowerCase().replace(' ', '_')]} onChange={e=>setForm(f=>({...f,[category.toLowerCase().replace(' ', '_')]:e.target.value}))}>
+                    <option value="">Select {category}</option>
+                    {components.filter(c=>c.category===category).map(c=><option key={c.id} value={c.id}>{c.name} (₹{c.selling_price})</option>)}
+                  </select>
+                </div>
+              )
+            ))}
+            
+            {/* Custom Components (other categories) */}
+            {componentCategories.filter(cat => !['Cabinet', 'Membrane', 'Pump', 'Pre Carbon', 'Sediment', 'Post Carbon'].includes(cat)).map(category => (
+              <div key={category}>
+                <label className="label">{category}</label>
+                <select className="input" value={form.customComponents[category] || ''} onChange={e=>setForm(f=>({...f,customComponents:{...f.customComponents,[category]:e.target.value}}))}>
+                  <option value="">Select {category}</option>
+                  {components.filter(c=>c.category===category).map(c=><option key={c.id} value={c.id}>{c.name} (₹{c.selling_price})</option>)}
+                </select>
+              </div>
+            ))}
+            
+            {/* Add-on Options */}
+            <div className="col-span-2"><label className="label font-bold text-sm">Add-on Options</label></div>
+            <div className="flex gap-4">
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input type="checkbox" checked={form.alkaline} onChange={e=>setForm(f=>({...f,alkaline:e.target.checked}))} className="w-4 h-4"/>
+                <span className="text-sm">Alkaline</span>
+              </label>
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input type="checkbox" checked={form.copper} onChange={e=>setForm(f=>({...f,copper:e.target.checked}))} className="w-4 h-4"/>
+                <span className="text-sm">Copper</span>
+              </label>
             </div>
+            
             {canEdit && (
               <>
                 <div>
-                  <label className="label">Total Amount ₹ (optional)</label>
+                  <label className="label">Total Amount ₹</label>
                   <input type="number" className="input" placeholder="0" value={form.total_amount} onChange={e=>setForm(f=>({...f,total_amount:e.target.value}))}/>
                 </div>
                 <div>
-                  <label className="label">Pending Amount ₹ (optional)</label>
-                  <input type="number" className="input" placeholder="0" value={form.pending_amount} onChange={e=>setForm(f=>({...f,pending_amount:e.target.value}))}/>
+                  <label className="label">Initial Amount Paid ₹</label>
+                  <input type="number" className="input" placeholder="0" value={form.initial_amount} onChange={e=>setForm(f=>({...f,initial_amount:e.target.value}))}/>
+                </div>
+                <div className="col-span-2 bg-blue-50 border border-blue-200 rounded p-2 text-xs text-blue-700">
+                  <strong>Pending Amount:</strong> Will be calculated automatically (Total - Initial = Pending)
                 </div>
               </>
             )}
@@ -577,6 +673,30 @@ export default function Customers() {
             </div>
             <div><label className="label">Customer since</label><input type="date" className="input" value={editModal.since} onChange={e=>setEditModal(m=>({...m,since:e.target.value}))}/></div>
             <div className="col-span-2"><label className="label">Address</label><input className="input" value={editModal.address||''} onChange={e=>setEditModal(m=>({...m,address:e.target.value}))}/></div>
+            {canEdit && (
+              <>
+                <div>
+                  <label className="label">Total Amount ₹</label>
+                  <input type="number" className="input" placeholder="0" value={editModal.total_amount||''} onChange={e=>{
+                    const total = Number(e.target.value) || 0;
+                    const initial = Number(editModal.initial_amount) || 0;
+                    setEditModal(m=>({...m, total_amount: e.target.value, pending_amount: total - initial}));
+                  }}/>
+                </div>
+                <div>
+                  <label className="label">Initial Amount Paid ₹</label>
+                  <input type="number" className="input" placeholder="0" value={editModal.initial_amount||''} onChange={e=>{
+                    const initial = Number(e.target.value) || 0;
+                    const total = Number(editModal.total_amount) || 0;
+                    setEditModal(m=>({...m, initial_amount: e.target.value, pending_amount: total - initial}));
+                  }}/>
+                </div>
+                <div className="col-span-2 bg-blue-50 border border-blue-200 rounded p-2 text-xs text-blue-700">
+                  <div><strong>Pending Amount:</strong> {fmtM(Math.max(0, (Number(editModal.total_amount) || 0) - (Number(editModal.initial_amount) || 0)))}</div>
+                  <div className="text-gray-600 mt-1">Auto-calculated: Total - Initial = Pending</div>
+                </div>
+              </>
+            )}
             <div className="col-span-2">
               <label className="label">Business Type</label>
               <div className="flex gap-2">
@@ -709,11 +829,40 @@ export default function Customers() {
                     {p.image_url&&<img src={p.image_url} alt={p.model_name} className="w-full h-24 object-cover rounded mb-2"/>}
                     <div className="text-xs text-gray-500 mb-1">Installed: {p.installed_date} · Next due: {fmtD(nd)}</div>
                     <div className="text-xs mb-2">{p.done_count} done · <span className="text-blue-600 font-medium">{left} left</span></div>
-                    <div className="flex gap-1">
+                    <div className="flex gap-1 mb-3">
                       {Array.from({length:p.total_services}).map((_,i)=>(
                         <div key={i} className={`w-2.5 h-2.5 rounded-full ${i<p.done_count?'bg-green-600':'bg-blue-100 border border-blue-300'}`}></div>
                       ))}
                     </div>
+                    {canEdit && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {Array.from({length:p.total_services}).map((_,i)=>{
+                          const dueNum = i + 1
+                          const isCompleted = i < p.done_count
+                          return(
+                            isCompleted ? (
+                              <div 
+                                key={i}
+                                className="text-xs bg-green-100 text-green-700 border border-green-300 rounded px-2.5 py-1 font-medium"
+                              >
+                                Due {dueNum} ✓ Completed
+                              </div>
+                            ) : (
+                              <button 
+                                key={i}
+                                onClick={(e)=>{
+                                  e.stopPropagation()
+                                  markDueComplete(p.id, dueNum)
+                                }}
+                                className="text-xs bg-green-50 text-green-700 border border-green-200 rounded px-2.5 py-1 hover:bg-green-100 font-medium"
+                              >
+                                ✓ Due {dueNum}
+                              </button>
+                            )
+                          )
+                        })}
+                      </div>
+                    )}
                   </div>
                 )
               })}
