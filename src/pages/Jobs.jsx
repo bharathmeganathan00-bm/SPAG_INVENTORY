@@ -281,6 +281,9 @@ export default function Jobs() {
             {detailModal.start_time && <div><span className="text-gray-400">Started:</span> {fmt12(detailModal.start_time)}</div>}
             {detailModal.end_time && <div><span className="text-gray-400">Completed:</span> {fmt12(detailModal.end_time)}</div>}
             {detailModal.total_duration_minutes && <div><span className="text-gray-400">Total time:</span> <strong>{Math.floor(detailModal.total_duration_minutes/60)}h {detailModal.total_duration_minutes%60}m</strong></div>}
+            {detailModal.components_installed && Object.values(detailModal.components_installed).some(v=>v) && (
+              <div className="bg-green-50 rounded p-2"><span className="text-gray-400">Components installed:</span> {Object.entries(detailModal.components_installed).filter(([k,v])=>v).map(([k,v])=>k.replace(/_/g,' ')).map(c=>c.charAt(0).toUpperCase() + c.slice(1)).join(', ')}</div>
+            )}
             {detailModal.notes && <div className="bg-amber-50 rounded p-2"><span className="text-gray-400">Notes:</span> {detailModal.notes}</div>}
             <div className="text-gray-400">Created by {detailModal.created_by} · {fmt12(detailModal.created_at)}</div>
           </div>

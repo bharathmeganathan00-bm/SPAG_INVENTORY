@@ -12,6 +12,7 @@ export default function EMI() {
   const [search, setSearch] = useState('')
   const [sortBy, setSortBy] = useState('name')
   const [collectedModal, setCollectedModal] = useState(null)
+  const [notesModal, setNotesModal] = useState(null)
   const [activeTab, setActiveTab] = useState('pending') // 'pending' or 'history'
   const [historyData, setHistoryData] = useState([])
   const [historySearch, setHistorySearch] = useState('')
@@ -99,6 +100,24 @@ export default function EMI() {
           )
         })
 
+        // Fetch notes for customers
+        const { data: notesLogs } = await supabase
+          .from('update_log')
+          .select('*')
+          .eq('category', 'notes')
+          .order('logged_at', { ascending: false })
+        
+        const notesByCustomer = {}
+        notesLogs?.forEach(log => {
+          const match = log.description.match(/Notes for (.+?): (.*)$/)
+          if (match) {
+            const customerName = match[1]
+            if (!notesByCustomer[customerName]) {
+              notesByCustomer[customerName] = match[2] // Get the latest note
+            }
+          }
+        })
+
         // Merge with customer info
         const enrichedCustomers = customersData
           .filter(c => customerServiceMap[c.id])
@@ -111,9 +130,10 @@ export default function EMI() {
               total_amount: customerServiceMap[c.id].totalAmount,
               received_amount: customerServiceMap[c.id].receivedAmount,
               pending_amount: customerServiceMap[c.id].pendingAmount,
-              initial_amount: customerServiceMap[c.id].receivedAmount,
+              initial_amount: c.initial_amount || 0, // Keep original initial amount from customer record
               payments: payments,
-              service_calls: custServiceCalls
+              service_calls: custServiceCalls,
+              notes: notesByCustomer[c.name] || ''
             }
           })
 
@@ -164,21 +184,42 @@ export default function EMI() {
     setLoading(false)
   }
 
-  // Calculate due amounts
+  // Calculate due amounts and track which are paid
   const getEMIDues = (customer) => {
     const totalAmount = Number(customer.total_amount) || 0
     const initialAmount = Number(customer.initial_amount) || 0
     const pendingAmount = totalAmount - initialAmount
-    const duePerInstallment = pendingAmount / 3
+    const duePerInstallment = Math.ceil(pendingAmount / 3) // Each due is 1/3
 
-    return {
+    // Track which dues are paid based on payment history
+    const payments = customer.payments || []
+    const paidDues = new Set(payments.map(p => p.due_number))
+
+    // Calculate remaining dues
+    let remainingPending = pendingAmount
+    const dues = {
       totalAmount,
       initialAmount,
-      pendingAmount,
-      due1: duePerInstallment,
-      due2: duePerInstallment,
-      due3: duePerInstallment
+      duePerInstallment,
+      paidDues: Array.from(paidDues),
+      unpaidCount: 3 - paidDues.size
     }
+
+    // Set dues only if not paid
+    if (!paidDues.has(1)) {
+      dues.due1 = duePerInstallment
+    }
+    if (!paidDues.has(2)) {
+      dues.due2 = duePerInstallment
+    }
+    if (!paidDues.has(3)) {
+      dues.due3 = duePerInstallment
+    }
+
+    // Calculate actual pending amount (what's still owed)
+    dues.pendingAmount = duePerInstallment * dues.unpaidCount
+
+    return dues
   }
 
   // Calculate next due date and days since first payment
@@ -224,6 +265,25 @@ export default function EMI() {
       daysUntilDue: 0,
       nextDueNum: null
     }
+  }
+
+  // Save notes
+  async function saveNotes() {
+    if (!notesModal) return
+    
+    const { customerId, customerName, noteText } = notesModal
+    
+    // Insert note to update_log
+    await supabase.from('update_log').insert({
+      by_user_id: user.id,
+      by_name: user.name,
+      by_role: user.role,
+      category: 'notes',
+      description: `Notes for ${customerName}: ${noteText}`
+    })
+    
+    setNotesModal(null)
+    loadData()
   }
 
   // Mark due as collected
@@ -380,11 +440,12 @@ export default function EMI() {
                 <th className="th">Total Amount</th>
                 <th className="th">Initial Paid</th>
                 <th className="th">Pending</th>
-                <th className="th">Timeline</th>
+                <th className="th">Purchase Date</th>
                 <th className="th">Due 1 (₹)</th>
                 <th className="th">Due 2 (₹)</th>
                 <th className="th">Due 3 (₹)</th>
                 <th className="th">Status</th>
+                <th className="th">Notes</th>
               </tr>
             </thead>
             <tbody>
@@ -397,28 +458,28 @@ export default function EMI() {
                 let timelineColor = ''
                 
                 if (paymentStatus.firstPaymentDate === null) {
-                  // No payment yet - show days since purchase
+                  // No payment yet - show purchase date with days ago
                   const firstServiceCall = customer.service_calls?.[0]
                   if (firstServiceCall) {
                     const callDate = new Date(firstServiceCall.call_datetime)
                     const today = new Date()
-                    const daysSincePurchase = Math.floor((today - callDate) / (1000 * 60 * 60 * 24))
-                    timelineDisplay = `${daysSincePurchase}d since purchase`
-                    timelineColor = daysSincePurchase > 30 ? 'text-red-600 font-bold' : 'text-amber-600'
+                    const daysAgo = Math.floor((today - callDate) / (1000 * 60 * 60 * 24))
+                    const purchaseDate = format(callDate, 'dd MMM yy')
+                    timelineDisplay = `${purchaseDate} ${daysAgo}d ago`
+                    timelineColor = 'text-blue-600'
                   }
-                } else if (paymentStatus.nextDueDate === 'All paid') {
-                  timelineDisplay = 'All Paid'
+                } else if (emi.unpaidCount === 0) {
+                  timelineDisplay = '✓ All Paid'
                   timelineColor = 'text-green-600 font-bold'
                 } else {
-                  // Show days until next due (most critical)
-                  if (paymentStatus.daysUntilDue <= 0) {
-                    timelineDisplay = '🔴 Overdue'
-                    timelineColor = 'text-red-600 font-bold'
-                  } else if (paymentStatus.daysUntilDue <= 5) {
-                    timelineDisplay = `${paymentStatus.daysUntilDue}d until due`
-                    timelineColor = 'text-red-600 font-bold'
-                  } else {
-                    timelineDisplay = `${paymentStatus.daysUntilDue}d until due`
+                  // Show purchase date with days ago
+                  const firstServiceCall = customer.service_calls?.[0]
+                  if (firstServiceCall) {
+                    const callDate = new Date(firstServiceCall.call_datetime)
+                    const today = new Date()
+                    const daysAgo = Math.floor((today - callDate) / (1000 * 60 * 60 * 24))
+                    const purchaseDate = format(callDate, 'dd MMM yy')
+                    timelineDisplay = `${purchaseDate} ${daysAgo}d ago`
                     timelineColor = 'text-blue-600'
                   }
                 }
@@ -432,11 +493,14 @@ export default function EMI() {
                     <td className="td text-green-600 font-semibold">{fmtM(emi.initialAmount)}</td>
                     <td className="td text-red-600 font-bold">{fmtM(emi.pendingAmount)}</td>
                     <td className={`td font-medium ${timelineColor}`}>{timelineDisplay}</td>
-                    <td className="td bg-orange-50 font-semibold cursor-pointer hover:bg-orange-100" onClick={() => setCollectedModal({customerId: customer.id, customerName: customer.name, dueNumber: 1, dueAmount: emi.due1})}>{fmtM(emi.due1)}</td>
-                    <td className="td bg-yellow-50 font-semibold cursor-pointer hover:bg-yellow-100" onClick={() => setCollectedModal({customerId: customer.id, customerName: customer.name, dueNumber: 2, dueAmount: emi.due2})}>{fmtM(emi.due2)}</td>
-                    <td className="td bg-red-50 font-semibold cursor-pointer hover:bg-red-100" onClick={() => setCollectedModal({customerId: customer.id, customerName: customer.name, dueNumber: 3, dueAmount: emi.due3})}>{fmtM(emi.due3)}</td>
+                    <td className={`td font-semibold ${emi.due1 ? 'bg-orange-50 cursor-pointer hover:bg-orange-100' : 'bg-green-100 text-green-600'}`} onClick={() => emi.due1 && setCollectedModal({customerId: customer.id, customerName: customer.name, dueNumber: 1, dueAmount: emi.due1})}>{emi.due1 ? fmtM(emi.due1) : '✓'}</td>
+                    <td className={`td font-semibold ${emi.due2 ? 'bg-yellow-50 cursor-pointer hover:bg-yellow-100' : 'bg-green-100 text-green-600'}`} onClick={() => emi.due2 && setCollectedModal({customerId: customer.id, customerName: customer.name, dueNumber: 2, dueAmount: emi.due2})}>{emi.due2 ? fmtM(emi.due2) : '✓'}</td>
+                    <td className={`td font-semibold ${emi.due3 ? 'bg-red-50 cursor-pointer hover:bg-red-100' : 'bg-green-100 text-green-600'}`} onClick={() => emi.due3 && setCollectedModal({customerId: customer.id, customerName: customer.name, dueNumber: 3, dueAmount: emi.due3})}>{emi.due3 ? fmtM(emi.due3) : '✓'}</td>
                     <td className="td">
-                      <span className="badge badge-warn text-xs">Pending</span>
+                      <span className={`badge ${emi.unpaidCount === 0 ? 'badge-success' : 'badge-warn'} text-xs`}>{emi.unpaidCount === 0 ? 'Complete' : `${emi.unpaidCount} Pending`}</span>
+                    </td>
+                    <td className="td cursor-pointer hover:bg-blue-50 text-xs text-blue-600 font-medium" onClick={() => setNotesModal({customerId: customer.id, customerName: customer.name, noteText: customer.notes || ''})}>
+                      {customer.notes ? <span className="line-clamp-1">{customer.notes}</span> : <span className="text-gray-400 italic">Add notes...</span>}
                     </td>
                   </tr>
                 )
@@ -473,14 +537,14 @@ export default function EMI() {
                     <div className="font-bold text-green-600">{fmtM(emi.initialAmount)}</div>
                   </div>
                   <div className="bg-red-50 p-2 rounded col-span-2">
-                    <div className="text-xs text-gray-600">Pending Amount</div>
+                    <div className="text-xs text-gray-600">Pending ({emi.unpaidCount} dues)</div>
                     <div className="font-bold text-red-600">{fmtM(emi.pendingAmount)}</div>
                   </div>
                 </div>
 
                 {/* Payment Status */}
                 <div className="bg-gray-50 p-3 rounded mb-3">
-                  <div className="text-xs font-bold text-gray-700 mb-2">Timeline</div>
+                  <div className="text-xs font-bold text-gray-700 mb-2">Purchase Date</div>
                   {(() => {
                     let timelineDisplay = ''
                     let timelineColor = ''
@@ -490,22 +554,22 @@ export default function EMI() {
                       if (firstServiceCall) {
                         const callDate = new Date(firstServiceCall.call_datetime)
                         const today = new Date()
-                        const daysSincePurchase = Math.floor((today - callDate) / (1000 * 60 * 60 * 24))
-                        timelineDisplay = `${daysSincePurchase}d since purchase`
-                        timelineColor = daysSincePurchase > 30 ? 'text-red-600 font-bold' : 'text-amber-600'
+                        const daysAgo = Math.floor((today - callDate) / (1000 * 60 * 60 * 24))
+                        const purchaseDate = format(callDate, 'dd MMM yy')
+                        timelineDisplay = `${purchaseDate} (${daysAgo}d ago)`
+                        timelineColor = 'text-blue-600'
                       }
-                    } else if (paymentStatus.nextDueDate === 'All paid') {
-                      timelineDisplay = 'All Paid ✓'
+                    } else if (emi.unpaidCount === 0) {
+                      timelineDisplay = '✓ All Paid'
                       timelineColor = 'text-green-600 font-bold'
                     } else {
-                      if (paymentStatus.daysUntilDue <= 0) {
-                        timelineDisplay = '🔴 Overdue'
-                        timelineColor = 'text-red-600 font-bold'
-                      } else if (paymentStatus.daysUntilDue <= 5) {
-                        timelineDisplay = `${paymentStatus.daysUntilDue}d until due`
-                        timelineColor = 'text-red-600 font-bold'
-                      } else {
-                        timelineDisplay = `${paymentStatus.daysUntilDue}d until due`
+                      const firstServiceCall = customer.service_calls?.[0]
+                      if (firstServiceCall) {
+                        const callDate = new Date(firstServiceCall.call_datetime)
+                        const today = new Date()
+                        const daysAgo = Math.floor((today - callDate) / (1000 * 60 * 60 * 24))
+                        const purchaseDate = format(callDate, 'dd MMM yy')
+                        timelineDisplay = `${purchaseDate} (${daysAgo}d ago)`
                         timelineColor = 'text-blue-600'
                       }
                     }
@@ -515,21 +579,47 @@ export default function EMI() {
                 </div>
 
                 <div className="bg-gray-50 p-3 rounded">
-                  <div className="text-xs font-bold text-gray-700 mb-2">EMI Installments (3 Equal Dues)</div>
+                  <div className="text-xs font-bold text-gray-700 mb-2">EMI Installments {emi.unpaidCount === 0 ? '(All Paid ✓)' : `(${emi.unpaidCount} Pending)`}</div>
                   <div className="space-y-2">
-                    <div className="flex justify-between items-center text-sm">
-                      <span className="text-gray-600">Due 1:</span>
-                      <span className="font-bold bg-orange-100 text-orange-700 px-2 py-1 rounded cursor-pointer hover:bg-orange-200" onClick={() => setCollectedModal({customerId: customer.id, customerName: customer.name, dueNumber: 1, dueAmount: emi.due1})}>{fmtM(emi.due1)}</span>
-                    </div>
-                    <div className="flex justify-between items-center text-sm">
-                      <span className="text-gray-600">Due 2:</span>
-                      <span className="font-bold bg-yellow-100 text-yellow-700 px-2 py-1 rounded cursor-pointer hover:bg-yellow-200" onClick={() => setCollectedModal({customerId: customer.id, customerName: customer.name, dueNumber: 2, dueAmount: emi.due2})}>{fmtM(emi.due2)}</span>
-                    </div>
-                    <div className="flex justify-between items-center text-sm">
-                      <span className="text-gray-600">Due 3:</span>
-                      <span className="font-bold bg-red-100 text-red-700 px-2 py-1 rounded cursor-pointer hover:bg-red-200" onClick={() => setCollectedModal({customerId: customer.id, customerName: customer.name, dueNumber: 3, dueAmount: emi.due3})}>{fmtM(emi.due3)}</span>
-                    </div>
+                    {emi.due1 ? (
+                      <div className="flex justify-between items-center text-sm">
+                        <span className="text-gray-600">Due 1:</span>
+                        <span className="font-bold bg-orange-100 text-orange-700 px-2 py-1 rounded cursor-pointer hover:bg-orange-200" onClick={() => setCollectedModal({customerId: customer.id, customerName: customer.name, dueNumber: 1, dueAmount: emi.due1})}>{fmtM(emi.due1)}</span>
+                      </div>
+                    ) : (
+                      <div className="flex justify-between items-center text-sm">
+                        <span className="text-gray-600">Due 1:</span>
+                        <span className="font-bold bg-green-100 text-green-700 px-2 py-1 rounded">✓ Paid</span>
+                      </div>
+                    )}
+                    {emi.due2 ? (
+                      <div className="flex justify-between items-center text-sm">
+                        <span className="text-gray-600">Due 2:</span>
+                        <span className="font-bold bg-yellow-100 text-yellow-700 px-2 py-1 rounded cursor-pointer hover:bg-yellow-200" onClick={() => setCollectedModal({customerId: customer.id, customerName: customer.name, dueNumber: 2, dueAmount: emi.due2})}>{fmtM(emi.due2)}</span>
+                      </div>
+                    ) : (
+                      <div className="flex justify-between items-center text-sm">
+                        <span className="text-gray-600">Due 2:</span>
+                        <span className="font-bold bg-green-100 text-green-700 px-2 py-1 rounded">✓ Paid</span>
+                      </div>
+                    )}
+                    {emi.due3 ? (
+                      <div className="flex justify-between items-center text-sm">
+                        <span className="text-gray-600">Due 3:</span>
+                        <span className="font-bold bg-red-100 text-red-700 px-2 py-1 rounded cursor-pointer hover:bg-red-200" onClick={() => setCollectedModal({customerId: customer.id, customerName: customer.name, dueNumber: 3, dueAmount: emi.due3})}>{fmtM(emi.due3)}</span>
+                      </div>
+                    ) : (
+                      <div className="flex justify-between items-center text-sm">
+                        <span className="text-gray-600">Due 3:</span>
+                        <span className="font-bold bg-green-100 text-green-700 px-2 py-1 rounded">✓ Paid</span>
+                      </div>
+                    )}
                   </div>
+                </div>
+
+                <div className="bg-gray-50 p-3 rounded cursor-pointer hover:bg-blue-50" onClick={() => setNotesModal({customerId: customer.id, customerName: customer.name, noteText: customer.notes || ''})}>
+                  <div className="text-xs font-bold text-gray-700 mb-2">Notes</div>
+                  <div className="text-xs text-blue-600 font-medium">{customer.notes ? <span>{customer.notes}</span> : <span className="text-gray-400 italic">Add notes...</span>}</div>
                 </div>
               </div>
             )
@@ -735,6 +825,38 @@ export default function EMI() {
           <ModalFooter>
             <button className="btn" onClick={() => setCollectedModal(null)}>Cancel</button>
             <button className="btn-primary rounded-lg px-4 py-1.5 text-sm" onClick={markDueCollected}>✓ Collected</button>
+          </ModalFooter>
+        </Modal>
+      )}
+
+      {/* Notes Modal */}
+      {notesModal && (
+        <Modal title="Edit Customer Notes" onClose={() => setNotesModal(null)} size="sm">
+          <div className="space-y-4">
+            <div className="bg-blue-50 border border-blue-200 rounded-lg p-3">
+              <div className="text-xs text-gray-600">Customer</div>
+              <div className="text-sm font-bold text-blue-600">{notesModal.customerName}</div>
+            </div>
+            
+            <div>
+              <label className="text-xs font-medium text-gray-700 block mb-2">Notes</label>
+              <textarea
+                className="w-full border border-gray-300 rounded-lg p-3 text-sm focus:border-brand focus:outline-none"
+                rows="4"
+                placeholder="Add notes about this customer..."
+                value={notesModal.noteText}
+                onChange={e => setNotesModal({...notesModal, noteText: e.target.value})}
+              />
+            </div>
+
+            <div className="bg-gray-50 rounded-lg p-3 text-xs text-gray-600">
+              ✓ Notes will be saved and visible in all screens.
+            </div>
+          </div>
+          
+          <ModalFooter>
+            <button className="btn" onClick={() => setNotesModal(null)}>Cancel</button>
+            <button className="btn-primary rounded-lg px-4 py-1.5 text-sm" onClick={saveNotes}>✓ Save Notes</button>
           </ModalFooter>
         </Modal>
       )}

@@ -18,7 +18,7 @@ export default function Customers() {
   const { user } = useAuth()
   const [activeTab, setActiveTab] = useState('b2c')
   const [customers, setCustomers] = useState([])
-  const [purifierModels, setPurifierModels] = useState([])
+  const [spareItems, setSpareItems] = useState([])
   const [search, setSearch]       = useState('')
   const [filterStatus, setFilter] = useState('all')
   const [filterSource, setFilterSource] = useState('all')
@@ -32,26 +32,20 @@ export default function Customers() {
   const [statusModal, setStatusModal] = useState(null)
   const [payModal, setPayModal]   = useState(null)
   const [purifierModal, setPurifierModal] = useState(null)
-  const [components, setComponents] = useState([])
-  const [componentCategories, setComponentCategories] = useState(['Cabinet', 'Membrane', 'Pump', 'Pre Carbon', 'Sediment', 'Post Carbon'])
-  const [form, setForm]           = useState({ name:'', mobile:'', address:'', area:'', business_type:'b2c', source:'offline', since: new Date().toISOString().split('T')[0], cabinet:'', membrane:'', pump:'', pre_carbon:'', sediment:'', post_carbon:'', alkaline:false, copper:false, customComponents:{}, total_amount:'', initial_amount:'', pending_amount:'' })
+  const [componentModal, setComponentModal] = useState(null)
+  const [formType, setFormType]   = useState('installation') // 'installation' or 'service'
+  const [selectedCategory, setSelectedCategory] = useState('')
+  const [categorySearch, setCategorySearch] = useState('')
+  const [selectedSpares, setSelectedSpares] = useState([])
+  const [form, setForm]           = useState({ name:'', mobile:'', address:'', area:'', business_type:'b2c', source:'offline', since: new Date().toISOString().split('T')[0], mention:'', total_amount:'', initial_amount:'', pending_amount:'', purifier_model_id:'' })
   const canEdit     = user.role === 'admin' || user.role === 'manager'
   const canSeeNotes = user.role !== 'technician'
 
   useEffect(() => { load() }, [activeTab])
 
   async function load() {
-    const { data: modelsData } = await supabase.from('purifier_models').select('*')
-    setPurifierModels(modelsData || [])
-    
-    // Load all component categories from stock table (including custom ones)
-    const { data: allStockData } = await supabase.from('stock').select('category').eq('business', 'b2c')
-    const uniqueCategories = [...new Set(allStockData?.map(s => s.category).filter(Boolean) || ['Cabinet', 'Membrane', 'Pump', 'Pre Carbon', 'Sediment', 'Post Carbon'])].sort()
-    setComponentCategories(uniqueCategories)
-    
-    // Load components from stock table - all categories
-    const { data: stockData } = await supabase.from('stock').select('*').eq('business', 'b2c')
-    setComponents(stockData || [])
+    const { data: modelsData } = await supabase.from('stock').select('*').order('category')
+    setSpareItems(modelsData || [])
 
     // Fetch all customers with pagination since Supabase limits to 1000 per query
     let allCustomers = []
@@ -72,8 +66,8 @@ export default function Customers() {
 
     const customers = allCustomers
     customers.forEach(c => {
-      const model = modelsData.find(m => m.id === c.purifier_model_id)
-      c.purifier_model_name = model ? model.name : 'Unknown'
+      const spare = modelsData.find(m => m.id === c.purifier_model_id)
+      c.purifier_model_name = spare ? spare.name : 'Unknown'
     })
     const customerIds = customers.map(c => c.id)
     if (customerIds.length > 0) {
@@ -87,8 +81,8 @@ export default function Customers() {
       purifiersData.filter(p => customerIds.includes(p.customer_id)).forEach(p => {
         if (!purifiersMap[p.customer_id]) purifiersMap[p.customer_id] = []
         const idToMatch = p.model
-        const model = modelsData.find(m => m.id === idToMatch)
-        p.model_name = model ? model.name : (p.model || 'Unknown')
+        const spare = modelsData.find(m => m.id === idToMatch)
+        p.model_name = spare ? spare.name : (p.model || 'Unknown')
         purifiersMap[p.customer_id].push(p)
       })
       const serviceCallsMap = {}
@@ -113,62 +107,86 @@ export default function Customers() {
     const purifs = pr.data || []
     purifs.forEach(p => {
       const idToMatch = p.model
-      const model = purifierModels.find(m => m.id === idToMatch)
-      p.model_name = model ? model.name : (p.model || 'Unknown')
+      const spare = spareItems.find(m => m.id === idToMatch)
+      p.model_name = spare ? spare.name : (p.model || 'Unknown')
     })
     setProfile({ cust: cr.data, svcs: sr.data||[], purifs })
   }
 
   async function addCustomer() {
-    if (!form.name || !form.mobile) return
-    
-    // Calculate pending amount: total - initial
-    const totalAmt = Number(form.total_amount) || 0
-    const initialAmt = Number(form.initial_amount) || 0
-    const pendingAmt = totalAmt - initialAmt
-    
-    const { data: newCust } = await supabase.from('customers').insert({ 
-      name: form.name, 
-      mobile: form.mobile, 
-      address: form.address, 
-      area: form.area, 
-      business_type: activeTab, 
-      source: form.source || 'offline', 
-      status:'pending', 
-      since: form.since, 
-      cabinet: form.cabinet || null,
-      membrane: form.membrane || null,
-      pump: form.pump || null,
-      pre_carbon: form.pre_carbon || null,
-      sediment: form.sediment || null,
-      post_carbon: form.post_carbon || null,
-      alkaline: form.alkaline || false,
-      copper: form.copper || false,
-      custom_components: form.customComponents,
-      total_amount: totalAmt,
-      initial_amount: initialAmt,
-      pending_amount: pendingAmt
-    }).select().single()
-    
-    if (newCust && totalAmt > 0) {
-      await supabase.from('service_calls').insert({
-        customer_id: newCust.id,
-        call_datetime: new Date().toISOString(),
-        total_amount: totalAmt,
-        received_amount: initialAmt,
-        pending_amount: pendingAmt,
-        status: pendingAmt > 0 ? 'pending' : 'complete',
-        payment_mode: 'CASH'
-      })
+    if (!form.name || !form.mobile) {
+      alert('Name and Mobile are required')
+      return
     }
     
-    await supabase.from('update_log').insert({
-      by_user_id: user.id, by_name: user.name, by_role: user.role,
-      category: 'customer', description: `New ${activeTab.toUpperCase()} customer added: ${form.name}`
-    })
-    setAddModal(false)
-    setForm({ name:'', mobile:'', address:'', area:'', business_type:activeTab, source:'offline', since: new Date().toISOString().split('T')[0], cabinet:'', membrane:'', pump:'', pre_carbon:'', sediment:'', post_carbon:'', alkaline:false, copper:false, customComponents:{}, total_amount:'', initial_amount:'', pending_amount:'' })
-    load()
+    try {
+      // Calculate pending amount: total - initial
+      const totalAmt = Number(form.total_amount) || 0
+      const initialAmt = Number(form.initial_amount) || 0
+      const pendingAmt = totalAmt - initialAmt
+      
+      const { data: newCustArray, error: insertError } = await supabase.from('customers').insert({ 
+        name: form.name, 
+        mobile: form.mobile, 
+        address: form.address, 
+        area: form.area, 
+        business_type: activeTab, 
+        source: form.source || 'offline', 
+        status:'pending', 
+        since: form.since,
+        total_amount: totalAmt,
+        initial_amount: initialAmt,
+        purifier_model_id: form.purifier_model_id || null
+      }).select()
+      
+      if (insertError) {
+        alert('Error adding customer: ' + insertError.message)
+        console.error('Insert error:', insertError)
+        return
+      }
+      
+      const newCust = newCustArray && newCustArray[0]
+      
+      if (!newCust) {
+        alert('Error: Customer was not created properly')
+        return
+      }
+      
+      if (totalAmt > 0) {
+        const typeLabel = formType === 'installation' ? 'Installation' : 'Service';
+        const sparesInfo = selectedSpares.length > 0 ? `${typeLabel}: ${selectedSpares.map(s => `${s.name} (x${s.qty})`).join(', ')}` : typeLabel;
+        const { error: serviceError } = await supabase.from('service_calls').insert({
+          customer_id: newCust.id,
+          call_datetime: new Date().toISOString(),
+          total_amount: totalAmt,
+          received_amount: initialAmt,
+          pending_amount: pendingAmt,
+          status: pendingAmt > 0 ? 'pending' : 'complete',
+          payment_mode: 'CASH',
+          spares_replaced: sparesInfo
+        })
+        
+        if (serviceError) {
+          console.error('Service call error:', serviceError)
+        }
+      }
+      
+      await supabase.from('update_log').insert({
+        by_user_id: user.id, by_name: user.name, by_role: user.role,
+        category: 'customer', description: `New ${activeTab.toUpperCase()} customer added: ${form.name}`
+      })
+      
+      setAddModal(false)
+      setSelectedCategory('')
+      setCategorySearch('')
+      setSelectedSpares([])
+      setForm({ name:'', mobile:'', address:'', area:'', business_type:activeTab, source:'offline', since: new Date().toISOString().split('T')[0], mention:'', total_amount:'', initial_amount:'', pending_amount:'' })
+      alert(`Customer "${form.name}" added successfully!`)
+      load()
+    } catch (err) {
+      alert('Error: ' + err.message)
+      console.error('Add customer error:', err)
+    }
   }
 
   async function editCustomer() {
@@ -402,7 +420,7 @@ export default function Customers() {
         </div>
         <div className="flex gap-2">
           <input className="input w-44" placeholder="Search name / mobile..." value={search} onChange={e=>setSearch(e.target.value)} />
-          {canEdit && <button className="btn-primary btn-sm rounded-lg" onClick={()=>{setForm({...form, business_type:activeTab}); setAddModal(true)}}>+ Add customer</button>}
+          {canEdit && <button className="btn-primary btn-sm rounded-lg" onClick={()=>{setFormType('installation'); setForm({ name:'', mobile:'', address:'', area:'', business_type:activeTab, source:'offline', since: new Date().toISOString().split('T')[0], mention:'', total_amount:'', initial_amount:'', pending_amount:'', purifier_model_id:'' }); setSelectedCategory(''); setCategorySearch(''); setSelectedSpares([]); setAddModal(true)}}>+ Add customer</button>}
         </div>
       </div>
 
@@ -498,8 +516,8 @@ export default function Customers() {
       <div className="bg-white border border-gray-100 rounded-xl overflow-hidden overflow-x-auto">
         <table className="w-full text-xs min-w-max">
           <thead><tr>
-            <th className="th">Name</th><th className="th">Since</th><th className="th">Mobile</th><th className="th">Area</th><th className="th">Address</th><th className="th">Source</th>
-            <th className="th">Purifiers</th><th className="th">Last service</th><th className="th">Follow-up</th>
+            <th className="th">Name</th><th className="th">Since</th><th className="th">Mobile</th><th className="th">Area</th><th className="th">Address</th><th className="th">Components/Services</th><th className="th">Source</th>
+            <th className="th">Last service</th><th className="th">Follow-up</th>
             <th className="th">Pending ₹</th><th className="th">Status</th><th className="th"></th>
           </tr></thead>
           <tbody>
@@ -520,8 +538,21 @@ export default function Customers() {
                   <td className="td">{c.mobile}</td>
                   <td className="td">{c.area}</td>
                   <td className="td">{c.address}</td>
+                  <td className="td text-xs space-y-1">
+                    {(c.service_calls||[]).length > 0 ? (
+                      <div className="space-y-1">
+                        {(c.service_calls||[]).map((s,idx)=>(
+                          <div key={idx} className="border-l-2 border-blue-300 pl-2">
+                            <div className="font-medium text-gray-700">{s.spares_replaced || 'Service'}</div>
+                            <div className="text-blue-600 font-semibold">{fmtM(s.total_amount)}</div>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <span className="text-gray-400">—</span>
+                    )}
+                  </td>
                   <td className="td"><span className={`badge ${SOURCE_COLORS[c.source]||'badge-gray'}`}>{SOURCE_LABELS[c.source]||'Unknown'}</span></td>
-                  <td className="td">{c.purifier_model_name ? <span className="badge badge-blue">{c.purifier_model_name}</span> : '—'}</td>
                   <td className="td text-gray-400" style={{fontSize:'11px'}}>{lastSvc}</td>
                   <td className="td">
                     {!daysSinceService ? (
@@ -574,76 +605,190 @@ export default function Customers() {
 
       {/* Add customer modal */}
       {addModal&&(
-        <Modal title={`Add ${activeTab.toUpperCase()} customer`} onClose={()=>setAddModal(false)}>
-          <div className="grid grid-cols-2 gap-3">
-            <div><label className="label">Name</label><input className="input" value={form.name} onChange={e=>setForm(f=>({...f,name:e.target.value}))}/></div>
-            <div><label className="label">Mobile</label><input className="input" value={form.mobile} onChange={e=>setForm(f=>({...f,mobile:e.target.value}))}/></div>
-            <div><label className="label">Area</label><input className="input" value={form.area} onChange={e=>setForm(f=>({...f,area:e.target.value}))}/></div>
-            <div><label className="label">Source</label>
-              <select className="input" value={form.source} onChange={e=>setForm(f=>({...f,source:e.target.value}))}>
-                <option value="offline">Offline</option>
-                <option value="online">Online</option>
-              </select>
+        <Modal title={`Add ${activeTab.toUpperCase()} customer`} onClose={()=>{setAddModal(false); setSelectedCategory(''); setCategorySearch(''); setSelectedSpares([])}}>
+          <div className="space-y-4">
+            {/* Type Selection */}
+            <div>
+              <label className="label font-bold mb-2">Select Type</label>
+              <div className="grid grid-cols-2 gap-2">
+                <button 
+                  onClick={() => setFormType('installation')}
+                  className={`py-3 px-4 rounded-lg border-2 font-medium transition-colors text-sm
+                    ${formType === 'installation' 
+                      ? 'bg-blue-50 border-blue-500 text-blue-700' 
+                      : 'bg-white border-gray-200 text-gray-600 hover:bg-gray-50'}`}
+                >
+                  📦 Installation
+                  <div className="text-xs font-normal text-gray-500 mt-1">Buy new purifier system</div>
+                </button>
+                <button 
+                  onClick={() => setFormType('service')}
+                  className={`py-3 px-4 rounded-lg border-2 font-medium transition-colors text-sm
+                    ${formType === 'service' 
+                      ? 'bg-green-50 border-green-500 text-green-700' 
+                      : 'bg-white border-gray-200 text-gray-600 hover:bg-gray-50'}`}
+                >
+                  🔧 Service
+                  <div className="text-xs font-normal text-gray-500 mt-1">Existing customer for service</div>
+                </button>
+              </div>
             </div>
-            <div><label className="label">Customer since</label><input type="date" className="input" value={form.since} onChange={e=>setForm(f=>({...f,since:e.target.value}))}/></div>
-            <div className="col-span-2"><label className="label">Address</label><input className="input" value={form.address} onChange={e=>setForm(f=>({...f,address:e.target.value}))}/></div>
-            
-            {/* Components Selection */}
-            <div className="col-span-2"><label className="label font-bold text-sm">Purifier Components</label></div>
-            
-            {/* Standard Components */}
-            {['Cabinet', 'Membrane', 'Pump', 'Pre Carbon', 'Sediment', 'Post Carbon'].map(category => (
-              components.some(c => c.category === category) && (
-                <div key={category}>
-                  <label className="label">{category}</label>
-                  <select className="input" value={form[category.toLowerCase().replace(' ', '_')]} onChange={e=>setForm(f=>({...f,[category.toLowerCase().replace(' ', '_')]:e.target.value}))}>
-                    <option value="">Select {category}</option>
-                    {components.filter(c=>c.category===category).map(c=><option key={c.id} value={c.id}>{c.name} (₹{c.selling_price})</option>)}
-                  </select>
-                </div>
-              )
-            ))}
-            
-            {/* Custom Components (other categories) */}
-            {componentCategories.filter(cat => !['Cabinet', 'Membrane', 'Pump', 'Pre Carbon', 'Sediment', 'Post Carbon'].includes(cat)).map(category => (
-              <div key={category}>
-                <label className="label">{category}</label>
-                <select className="input" value={form.customComponents[category] || ''} onChange={e=>setForm(f=>({...f,customComponents:{...f.customComponents,[category]:e.target.value}}))}>
-                  <option value="">Select {category}</option>
-                  {components.filter(c=>c.category===category).map(c=><option key={c.id} value={c.id}>{c.name} (₹{c.selling_price})</option>)}
+
+            {/* Basic Customer Info */}
+            <div className="grid grid-cols-2 gap-3">
+              <div><label className="label">Name</label><input className="input" value={form.name} onChange={e=>setForm(f=>({...f,name:e.target.value}))}/></div>
+              <div><label className="label">Mobile</label><input className="input" value={form.mobile} onChange={e=>setForm(f=>({...f,mobile:e.target.value}))}/></div>
+              <div><label className="label">Area</label><input className="input" value={form.area} onChange={e=>setForm(f=>({...f,area:e.target.value}))}/></div>
+              <div><label className="label">Source</label>
+                <select className="input" value={form.source} onChange={e=>setForm(f=>({...f,source:e.target.value}))}>
+                  <option value="offline">Offline</option>
+                  <option value="online">Online</option>
                 </select>
               </div>
-            ))}
-            
-            {/* Add-on Options */}
-            <div className="col-span-2"><label className="label font-bold text-sm">Add-on Options</label></div>
-            <div className="flex gap-4">
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input type="checkbox" checked={form.alkaline} onChange={e=>setForm(f=>({...f,alkaline:e.target.checked}))} className="w-4 h-4"/>
-                <span className="text-sm">Alkaline</span>
-              </label>
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input type="checkbox" checked={form.copper} onChange={e=>setForm(f=>({...f,copper:e.target.checked}))} className="w-4 h-4"/>
-                <span className="text-sm">Copper</span>
-              </label>
+              <div><label className="label">Customer since</label><input type="date" className="input" value={form.since} onChange={e=>setForm(f=>({...f,since:e.target.value}))}/></div>
+              <div className="col-span-2"><label className="label">Address</label><input className="input" value={form.address} onChange={e=>setForm(f=>({...f,address:e.target.value}))}/></div>
             </div>
-            
-            {canEdit && (
-              <>
+
+            {/* Installation: Purifier Model & Components */}
+            {formType === 'installation' && (
+              <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 space-y-3">
+                <div className="font-medium text-blue-900 text-sm">📦 Select Spare Parts from Inventory (with quantities)</div>
+                
+                {/* Category Buttons */}
                 <div>
-                  <label className="label">Total Amount ₹</label>
-                  <input type="number" className="input" placeholder="0" value={form.total_amount} onChange={e=>setForm(f=>({...f,total_amount:e.target.value}))}/>
+                  <label className="label text-sm">Choose Category:</label>
+                  <div className="flex flex-wrap gap-2 mb-3">
+                    {[...new Set(spareItems.map(i=>i.category))].sort().map(cat=>(
+                      <button
+                        key={cat}
+                        onClick={()=>{setSelectedCategory(cat); setCategorySearch('')}}
+                        className={`px-3 py-2 rounded-lg text-sm font-medium transition ${selectedCategory===cat ? 'bg-blue-600 text-white' : 'bg-white border border-blue-300 text-blue-600 hover:bg-blue-50'}`}
+                      >
+                        {cat}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-                <div>
-                  <label className="label">Initial Amount Paid ₹</label>
-                  <input type="number" className="input" placeholder="0" value={form.initial_amount} onChange={e=>setForm(f=>({...f,initial_amount:e.target.value}))}/>
-                </div>
-                <div className="col-span-2 bg-blue-50 border border-blue-200 rounded p-2 text-xs text-blue-700">
-                  <strong>Pending Amount:</strong> Will be calculated automatically (Total - Initial = Pending)
-                </div>
-              </>
+
+                {/* Search Bar for Selected Category */}
+                {selectedCategory && (
+                  <div>
+                    <input 
+                      type="text" 
+                      className="input w-full" 
+                      placeholder={`Search in ${selectedCategory}...`}
+                      value={categorySearch}
+                      onChange={e=>setCategorySearch(e.target.value)}
+                    />
+                  </div>
+                )}
+
+                {/* Items for Selected Category with Quantity Input */}
+                {selectedCategory && (
+                  <div className="space-y-2 max-h-60 overflow-y-auto border border-gray-300 rounded p-3 bg-white">
+                    {spareItems
+                      .filter(i=>i.category===selectedCategory)
+                      .filter(i=>i.name.toLowerCase().includes(categorySearch.toLowerCase()))
+                      .map(item=>{
+                        const existing = selectedSpares.find(s => s.id === item.id);
+                        const qty = existing ? existing.qty : 0;
+                        return (
+                          <div key={item.id} className="flex items-center gap-3 p-2 border border-gray-200 rounded hover:bg-blue-50">
+                            <div className="flex-1">
+                              <div className="font-medium text-gray-800">{item.name}</div>
+                              <div className="text-xs text-gray-500">Stock: {item.qty}</div>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <input 
+                                type="number" 
+                                min="0" 
+                                max={item.qty} 
+                                value={qty} 
+                                onChange={e => {
+                                  const newQty = parseInt(e.target.value) || 0;
+                                  if (newQty === 0) {
+                                    setSelectedSpares(s => s.filter(x => x.id !== item.id));
+                                  } else {
+                                    setSelectedSpares(s => {
+                                      const exists = s.find(x => x.id === item.id);
+                                      if (exists) {
+                                        return s.map(x => x.id === item.id ? {...x, qty: newQty} : x);
+                                      } else {
+                                        return [...s, {id: item.id, name: item.name, qty: newQty}];
+                                      }
+                                    });
+                                  }
+                                }}
+                                className="input w-16 text-center text-sm py-1"
+                                placeholder="0"
+                              />
+                              <span className="text-xs text-gray-600">qty</span>
+                            </div>
+                          </div>
+                        );
+                      })
+                    }
+                    {spareItems.filter(i=>i.category===selectedCategory).filter(i=>i.name.toLowerCase().includes(categorySearch.toLowerCase())).length === 0 && (
+                      <div className="text-center text-gray-500 py-4 text-sm">No items found in this category</div>
+                    )}
+                  </div>
+                )}
+
+                {/* Display Selected Spares Summary */}
+                {selectedSpares.length > 0 && (
+                  <div className="bg-white rounded-lg p-3 border border-blue-100">
+                    <div className="text-xs font-bold text-gray-700 mb-2">✓ Selected Spares:</div>
+                    <div className="space-y-1">
+                      {selectedSpares.map((spare, idx) => (
+                        <div key={idx} className="flex justify-between items-center text-sm">
+                          <span className="font-medium text-gray-800">{spare.name}</span>
+                          <div className="flex gap-2 items-center">
+                            <span className="bg-blue-100 text-blue-700 px-2 py-1 rounded text-xs font-semibold">{spare.qty}x</span>
+                            <button
+                              onClick={() => setSelectedSpares(s => s.filter(x => x.id !== spare.id))}
+                              className="text-red-500 hover:text-red-700 text-xs hover:underline"
+                            >
+                              ✕
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
             )}
-            <div className="col-span-2">
+
+            {/* Installation: Amount Fields */}
+            {formType === 'installation' && canEdit && (
+              <div className="bg-blue-50 border border-blue-200 rounded-lg p-3 space-y-3">
+                <div className="font-medium text-blue-900 text-sm">💰 Purifier Installation Amount</div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="label">Total Amount ₹</label>
+                    <input type="number" className="input" placeholder="0" value={form.total_amount} onChange={e=>setForm(f=>({...f,total_amount:e.target.value}))}/>
+                  </div>
+                  <div>
+                    <label className="label">Initial Paid ₹</label>
+                    <input type="number" className="input" placeholder="0" value={form.initial_amount} onChange={e=>setForm(f=>({...f,initial_amount:e.target.value}))}/>
+                  </div>
+                </div>
+                <div className="text-xs text-blue-700 bg-white rounded p-2">
+                  <strong>Pending:</strong> {fmtM(Math.max(0, (Number(form.total_amount) || 0) - (Number(form.initial_amount) || 0)))}
+                </div>
+              </div>
+            )}
+
+            {/* Service: Info */}
+            {formType === 'service' && (
+              <div className="bg-green-50 border border-green-200 rounded-lg p-3">
+                <div className="text-sm text-green-900">
+                  ✓ Technician will use components from bag inventory during service calls
+                </div>
+              </div>
+            )}
+
+            <div>
               <label className="label">Business Type</label>
               <div className="flex gap-2">
                 <button onClick={()=>setForm(f=>({...f,business_type:'b2c'}))} className={`px-4 py-2 rounded-lg border text-sm ${form.business_type==='b2c'?'bg-brand text-white border-brand':'bg-white text-gray-600 border-gray-200'}`}>B2C</button>
@@ -652,7 +797,7 @@ export default function Customers() {
             </div>
           </div>
           <ModalFooter>
-            <button className="btn" onClick={()=>setAddModal(false)}>Cancel</button>
+            <button className="btn" onClick={()=>{setAddModal(false); setSelectedCategory(''); setCategorySearch(''); setSelectedSpares([])}}>Cancel</button>
             <button className="btn-primary rounded-lg px-4 py-1.5 text-sm" onClick={addCustomer}>Save</button>
           </ModalFooter>
         </Modal>
@@ -945,14 +1090,26 @@ export default function Customers() {
 
       {/* Purifier add/edit modal */}
       {purifierModal&&(
-        <Modal title={purifierModal.id?'Edit Purifier':'Add Purifier'} onClose={()=>setPurifierModal(null)} size="md">
+        <Modal title={purifierModal.id?'Edit Spare Part':'Add Spare Part'} onClose={()=>setPurifierModal(null)} size="md">
           <div className="space-y-3">
             <div>
-              <label className="label">Model</label>
-              <select className="input" value={purifierModal.purifier_model_id} onChange={e=>setPurifierModal(m=>({...m,purifier_model_id:e.target.value}))}>
-                <option value="">Select Model</option>
-                {purifierModels.map(m=><option key={m.id} value={m.id}>{m.name}</option>)}
-              </select>
+              <label className="label">Spare Part (from Inventory)</label>
+              <div className="space-y-2 max-h-64 overflow-y-auto border border-gray-300 rounded p-2">
+                {[...new Set(spareItems.map(i=>i.category))].sort().map(cat=>(
+                  <div key={cat}>
+                    <div className="font-semibold text-sm text-blue-600 mb-1">{cat}</div>
+                    <div className="space-y-1 ml-2">
+                      {spareItems.filter(i=>i.category===cat).map(item=>(
+                        <label key={item.id} className="flex items-center gap-2 text-sm cursor-pointer hover:bg-blue-50 p-1 rounded">
+                          <input type="radio" name="spare" value={item.id} checked={purifierModal.purifier_model_id===item.id} onChange={e=>setPurifierModal(m=>({...m,purifier_model_id:e.target.value,serial_no:`${item.name}`}))} />
+                          <span>{item.name}</span>
+                          <span className="text-xs text-gray-500">({item.qty} in stock)</span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
             </div>
             <div>
               <label className="label">Serial number</label>
@@ -989,6 +1146,82 @@ export default function Customers() {
             <button className="btn" onClick={()=>setPurifierModal(null)}>Cancel</button>
             { purifierModal.id&&<button className="btn btn-danger" onClick={()=>deletePurifier(purifierModal.id)}>Delete</button>}
             <button className="btn-primary rounded-lg px-4 py-1.5 text-sm" onClick={savePurifier}>Save</button>
+          </ModalFooter>
+        </Modal>
+      )}
+
+      {/* Component management modal */}
+      {componentModal&&(
+        <Modal title="Manage Components" onClose={()=>setComponentModal(null)} size="md">
+          <div className="space-y-4">
+            {/* Standard Components */}
+            <div>
+              <label className="label font-bold text-sm">Standard Components</label>
+            </div>
+            
+            {['Cabinet', 'Membrane', 'Pump', 'Pre Carbon', 'Sediment', 'Post Carbon'].map(category => (
+              <div key={category} className="flex flex-col gap-2">
+                <label className="label text-sm">{category}</label>
+                <div className="flex gap-2">
+                  <select 
+                    className="input flex-1" 
+                    value={componentModal[category.toLowerCase().replace(' ', '_')] || ''} 
+                    onChange={e=>setComponentModal(m=>({...m,[category.toLowerCase().replace(' ', '_')]:e.target.value}))}>
+                    <option value="">None</option>
+                    {components.filter(c=>c.category===category).map(c=>(
+                      <option key={c.id} value={c.id}>
+                        {c.name} - ₹{c.selling_price}
+                      </option>
+                    ))}
+                  </select>
+                  {componentModal[category.toLowerCase().replace(' ', '_')] && (
+                    <button 
+                      className="btn btn-sm text-red-500 border-red-200 hover:bg-red-50"
+                      onClick={()=>setComponentModal(m=>({...m,[category.toLowerCase().replace(' ', '_')]:''}))}>
+                      Remove
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+
+            {/* Custom Components */}
+            {componentCategories.filter(cat => !['Cabinet', 'Membrane', 'Pump', 'Pre Carbon', 'Sediment', 'Post Carbon'].includes(cat)).length > 0 && (
+              <>
+                <div className="border-t pt-4">
+                  <label className="label font-bold text-sm">Custom Components</label>
+                </div>
+                {componentCategories.filter(cat => !['Cabinet', 'Membrane', 'Pump', 'Pre Carbon', 'Sediment', 'Post Carbon'].includes(cat)).map(category => (
+                  <div key={category} className="flex flex-col gap-2">
+                    <label className="label text-sm">{category}</label>
+                    <div className="flex gap-2">
+                      <select 
+                        className="input flex-1" 
+                        value={componentModal.customComponents[category] || ''} 
+                        onChange={e=>setComponentModal(m=>({...m,customComponents:{...m.customComponents,[category]:e.target.value}}))}>
+                        <option value="">None</option>
+                        {components.filter(c=>c.category===category).map(c=>(
+                          <option key={c.id} value={c.id}>
+                            {c.name} - ₹{c.selling_price}
+                          </option>
+                        ))}
+                      </select>
+                      {componentModal.customComponents[category] && (
+                        <button 
+                          className="btn btn-sm text-red-500 border-red-200 hover:bg-red-50"
+                          onClick={()=>setComponentModal(m=>({...m,customComponents:{...m.customComponents,[category]:''}}))}>
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </>
+            )}
+          </div>
+          <ModalFooter>
+            <button className="btn" onClick={()=>setComponentModal(null)}>Cancel</button>
+            <button className="btn-primary rounded-lg px-4 py-1.5 text-sm" onClick={saveComponents}>Save</button>
           </ModalFooter>
         </Modal>
       )}

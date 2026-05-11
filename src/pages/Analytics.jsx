@@ -61,8 +61,11 @@ export default function Analytics() {
     await logAction(user, 'settings', `${business.toUpperCase()} monthly target updated to ${fmtM(Number(val))}`)
   }
 
-  const revenue = movements.filter(m=>m.type==='use'||m.type==='dispatch').reduce((a,m)=>a+(m.qty_change||0)*-(m.selling_price||0),0)
-  const pct     = Math.min(100, Math.round(revenue/target*100))
+  const revenue = movements.filter(m=>m.type==='use'||m.type==='dispatch').reduce((a,m)=>a+Math.abs(m.qty_change||0)*(m.selling_price||0),0)
+  const expense = movements.filter(m=>m.type==='use'||m.type==='dispatch').reduce((a,m)=>a+Math.abs(m.qty_change||0)*(m.landing_price||0),0)
+  const onlineRevenue = onlineOrders.reduce((a,o)=>a+(o.quantity_ordered*o.order_price),0)
+  const totalIncome = revenue + onlineRevenue
+  const pct     = Math.min(100, Math.round(totalIncome/target*100))
   const barCol  = pct>=100?'#3B6D11':pct>=60?'#185FA5':'#E24B4A'
 
   // Last 6 months bar chart
@@ -82,11 +85,12 @@ export default function Analytics() {
   // Stock movement table
   const stockMap = {}
   movements.forEach(m => {
-    if (!stockMap[m.stock_name]) stockMap[m.stock_name] = { name:m.stock_name, received:0, used:0, revenue:0 }
+    if (!stockMap[m.stock_name]) stockMap[m.stock_name] = { name:m.stock_name, received:0, used:0, revenue:0, expense:0 }
     if (m.type==='receive') stockMap[m.stock_name].received += m.qty_change||0
     if (m.type==='use'||m.type==='dispatch') {
       stockMap[m.stock_name].used += Math.abs(m.qty_change||0)
       stockMap[m.stock_name].revenue += Math.abs(m.qty_change||0)*(m.selling_price||0)
+      stockMap[m.stock_name].expense += Math.abs(m.qty_change||0)*(m.landing_price||0)
     }
   })
   const moveRows = Object.values(stockMap).sort((a,b)=>b.revenue-a.revenue)
@@ -138,21 +142,22 @@ export default function Analytics() {
           <div className="flex-1 h-3 bg-gray-100 rounded-full overflow-hidden">
             <div className="h-3 rounded-full transition-all" style={{width:pct+'%',background:barCol}}/>
           </div>
-          <span className="font-medium text-sm">{fmtM(revenue)}</span>
+          <span className="font-medium text-sm">{fmtM(totalIncome)}</span>
           <span className={`badge ${pct>=100?'badge-ok':pct>=60?'badge-blue':'badge-danger'}`}>{pct}%</span>
         </div>
-        <div className="text-xs text-gray-500">{pct>=100?'Target achieved!':'Remaining: '+fmtM(target-revenue)}</div>
+        <div className="text-xs text-gray-500">{pct>=100?'Target achieved!':'Remaining: '+fmtM(Math.max(0, target-totalIncome))}</div>
       </div>
 
       {/* Metric cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 mb-4">
         {[
-          { l:'Revenue this month', v:fmtM(revenue), c:isB2C?'text-blue-600':'text-emerald-600' },
-          { l:'Transactions',       v:movements.filter(m=>m.type==='use'||m.type==='dispatch').length, c:'text-gray-800' },
-          { l:'Units received',     v:movements.filter(m=>m.type==='receive').reduce((a,m)=>a+(m.qty_change||0),0), c:'text-green-700' },
-          { l:'Units used/sold',    v:movements.filter(m=>m.type==='use'||m.type==='dispatch').reduce((a,m)=>a+Math.abs(m.qty_change||0),0), c:'text-amber-700' },
+          { l:'Total Income ₹', v:fmtM(totalIncome), c:'text-green-700', bg:'bg-green-50' },
+          { l:'Installation/Service ₹', v:fmtM(revenue), c:'text-blue-700', bg:'bg-blue-50' },
+          { l:'Online Revenue ₹', v:fmtM(onlineRevenue), c:'text-purple-700', bg:'bg-purple-50' },
+          { l:'Stock Expense (LP) ₹', v:fmtM(expense), c:'text-red-700', bg:'bg-red-50' },
+          { l:'Net Profit ₹', v:fmtM(totalIncome - expense), c:(totalIncome - expense >= 0 ? 'text-emerald-700' : 'text-red-700'), bg:(totalIncome - expense >= 0 ? 'bg-emerald-50' : 'bg-red-50') },
         ].map(m=>(
-          <div key={m.l} className="bg-gray-50 rounded-xl p-3">
+          <div key={m.l} className={`${m.bg} rounded-xl p-3`}>
             <div className="text-xs text-gray-500 mb-1">{m.l}</div>
             <div className={`text-xl font-medium ${m.c}`}>{m.v}</div>
           </div>
@@ -202,7 +207,7 @@ export default function Analytics() {
           <table className="w-full text-xs">
             <thead><tr>
               <th className="th">Item</th><th className="th">+Received</th><th className="th">-Used/Sold</th>
-              <th className="th">Revenue ₹</th>
+              <th className="th">Revenue ₹</th><th className="th">Expense (LP) ₹</th><th className="th">Profit ₹</th>
             </tr></thead>
             <tbody>
               {moveRows.map((r,i)=>(
@@ -211,6 +216,8 @@ export default function Analytics() {
                   <td className="td text-green-700 font-medium">+{r.received}</td>
                   <td className="td text-amber-700 font-medium">-{r.used}</td>
                   <td className="td font-medium text-blue-700">{fmtM(r.revenue)}</td>
+                  <td className="td font-medium text-red-700">{fmtM(r.expense)}</td>
+                  <td className="td font-medium" style={{color:(r.revenue-r.expense)>=0?'#059669':'#DC2626'}}>{fmtM(r.revenue-r.expense)}</td>
                 </tr>
               ))}
             </tbody>

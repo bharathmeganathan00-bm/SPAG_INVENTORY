@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef } from 'react'
+ import { useEffect, useState, useRef } from 'react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
 import { fmt12, logAction } from '../lib/utils'
@@ -47,6 +47,7 @@ export default function TechTracker() {
   const [pauseReason, setPauseReason] = useState('')
   const [jobPauses, setJobPauses]   = useState({})
   const [detailJob, setDetailJob]   = useState(null)
+  const [componentCategories, setComponentCategories] = useState(['Cabinet', 'Membrane', 'Pump', 'Pre Carbon', 'Sediment', 'Post Carbon'])
 
   const isTech = user.role === 'technician'
   const isMgr  = user.role === 'manager' || user.role === 'admin'
@@ -130,8 +131,13 @@ export default function TechTracker() {
   }
 
   function openCompleteModal(job) {
+    const componentsInit = {}
+    componentCategories.forEach(cat => {
+      componentsInit[cat.toLowerCase().replace(' ', '_')] = false
+    })
     setCompForm({
       services_done: [],
+      components_installed: componentsInit,
       spares_used: '',
       problems_faced: '',
       cash_collected: '',
@@ -162,6 +168,16 @@ export default function TechTracker() {
     }))
   }
 
+  function toggleComponent(comp) {
+    setCompForm(f => ({
+      ...f,
+      components_installed: {
+        ...f.components_installed,
+        [comp]: !f.components_installed[comp]
+      }
+    }))
+  }
+
   async function submitCompletion() {
     const job = completeModal
     const now = new Date().toISOString()
@@ -171,6 +187,7 @@ export default function TechTracker() {
       status:'completed',
       end_time: now,
       total_duration_minutes: totalMins,
+      components_installed: compForm.components_installed,
       completion_report: report,
       cash_collected: Number(compForm.cash_collected)||0,
       tds_raw_water: Number(compForm.tds_raw_water)||null,
@@ -480,6 +497,21 @@ export default function TechTracker() {
               </div>
             </div>
 
+            <div>
+              <div className="label mb-2">Components installed/replaced <span className="text-gray-400 font-normal">(tick all that apply)</span></div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {componentCategories.map(comp=>{
+                  const key = comp.toLowerCase().replace(' ', '_')
+                  return (
+                    <label key={comp} className={`flex items-center gap-2 cursor-pointer p-2 rounded border text-xs transition-colors ${compForm.components_installed[key]?'bg-green-50 border-green-300 text-green-800':'border-gray-100 hover:bg-gray-50'}`}>
+                      <input type="checkbox" checked={compForm.components_installed[key]||false} onChange={()=>toggleComponent(key)} className="accent-green-600"/>
+                      {comp}
+                    </label>
+                  )
+                })}
+              </div>
+            </div>
+
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="label">Spares / parts used</label>
@@ -648,6 +680,9 @@ export default function TechTracker() {
                 <div className="text-xs space-y-1">
                   {detailJob.completion_report.services_done?.length > 0 && <div><span className="text-gray-600">Services:</span> {detailJob.completion_report.services_done.join(', ')}</div>}
                   {detailJob.completion_report.spares_used && <div><span className="text-gray-600">Spares used:</span> {detailJob.completion_report.spares_used}</div>}
+                  {detailJob.components_installed && Object.values(detailJob.components_installed).some(v=>v) && (
+                    <div><span className="text-gray-600">Components installed:</span> {Object.entries(detailJob.components_installed).filter(([k,v])=>v).map(([k,v])=>k.replace(/_/g,' ')).map(c=>c.charAt(0).toUpperCase() + c.slice(1)).join(', ')}</div>
+                  )}
                   {detailJob.cash_collected > 0 && <div><span className="text-gray-600">Cash collected:</span> <strong>Rs.{detailJob.cash_collected}</strong></div>}
                   {detailJob.tds_raw_water && <div><span className="text-gray-600">TDS In/Out:</span> {detailJob.tds_raw_water}/{detailJob.tds_permeate} ppm</div>}
                   {detailJob.problems_faced && <div><span className="text-gray-600">Issues:</span> {detailJob.problems_faced}</div>}
