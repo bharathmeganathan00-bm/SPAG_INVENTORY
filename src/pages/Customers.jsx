@@ -37,7 +37,8 @@ export default function Customers() {
   const [selectedCategory, setSelectedCategory] = useState('')
   const [categorySearch, setCategorySearch] = useState('')
   const [selectedSpares, setSelectedSpares] = useState([])
-  const [form, setForm]           = useState({ name:'', mobile:'', address:'', area:'', business_type:'b2c', source:'offline', since: new Date().toISOString().split('T')[0], mention:'', total_amount:'', initial_amount:'', pending_amount:'', purifier_model_id:'' })
+  const [form, setForm]           = useState({ name:'', mobile:'', address:'', area:'', business_type:'b2c', source:'offline', since: new Date().toISOString().split('T')[0], mention:'', total_amount:'', initial_amount:'', pending_amount:'', purifier_model_id:'', type:'installation' })
+  const [filterType, setFilterType] = useState('all')
   const canEdit     = user.role === 'admin' || user.role === 'manager'
   const canSeeNotes = user.role !== 'technician'
 
@@ -134,6 +135,7 @@ export default function Customers() {
         source: form.source || 'offline', 
         status:'pending', 
         since: form.since,
+        type: formType,
         total_amount: totalAmt,
         initial_amount: initialAmt,
         purifier_model_id: form.purifier_model_id || null
@@ -180,7 +182,7 @@ export default function Customers() {
       setSelectedCategory('')
       setCategorySearch('')
       setSelectedSpares([])
-      setForm({ name:'', mobile:'', address:'', area:'', business_type:activeTab, source:'offline', since: new Date().toISOString().split('T')[0], mention:'', total_amount:'', initial_amount:'', pending_amount:'' })
+      setForm({ name:'', mobile:'', address:'', area:'', business_type:activeTab, source:'offline', since: new Date().toISOString().split('T')[0], mention:'', total_amount:'', initial_amount:'', pending_amount:'', type:'installation' })
       alert(`Customer "${form.name}" added successfully!`)
       load()
     } catch (err) {
@@ -336,6 +338,7 @@ export default function Customers() {
   const filtered = customers
     .filter(c => filterStatus==='all' ? true : c.status===filterStatus)
     .filter(c => filterSource==='all' ? true : c.source===filterSource)
+    .filter(c => filterType==='all' ? true : c.type===filterType)
     .filter(c => c.name.toLowerCase().includes(search.toLowerCase()) || c.mobile.includes(search))
     .filter(c => {
       if (!filterFromDate && !filterToDate) return true
@@ -420,7 +423,7 @@ export default function Customers() {
         </div>
         <div className="flex gap-2">
           <input className="input w-44" placeholder="Search name / mobile..." value={search} onChange={e=>setSearch(e.target.value)} />
-          {canEdit && <button className="btn-primary btn-sm rounded-lg" onClick={()=>{setFormType('installation'); setForm({ name:'', mobile:'', address:'', area:'', business_type:activeTab, source:'offline', since: new Date().toISOString().split('T')[0], mention:'', total_amount:'', initial_amount:'', pending_amount:'', purifier_model_id:'' }); setSelectedCategory(''); setCategorySearch(''); setSelectedSpares([]); setAddModal(true)}}>+ Add customer</button>}
+          {canEdit && <button className="btn-primary btn-sm rounded-lg" onClick={()=>{setFormType('installation'); setForm({ name:'', mobile:'', address:'', area:'', business_type:activeTab, source:'offline', since: new Date().toISOString().split('T')[0], mention:'', total_amount:'', initial_amount:'', pending_amount:'', purifier_model_id:'', type:'installation' }); setSelectedCategory(''); setCategorySearch(''); setSelectedSpares([]); setAddModal(true)}}>+ Add customer</button>}
         </div>
       </div>
 
@@ -449,6 +452,22 @@ export default function Customers() {
           <button key={tab.key} onClick={()=>setFilterSource(tab.key)}
             className={`text-xs px-3 py-1.5 rounded-lg border transition-colors
               ${filterSource===tab.key ? (tab.cls||'bg-brand text-white border-brand') : 'bg-white border-gray-200 text-gray-500 hover:bg-gray-50'}`}>
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {/* Type filter */}
+      <div className="flex gap-2 mb-4 flex-wrap items-center">
+        <label className="text-xs font-medium text-gray-600">Customer Type:</label>
+        {[
+          { key:'all', label:'All' },
+          { key:'installation', label:'Installation', cls:'text-purple-700 border-purple-200 bg-purple-50' },
+          { key:'service', label:'Service', cls:'text-green-700 border-green-200 bg-green-50' },
+        ].map(tab=>(
+          <button key={tab.key} onClick={()=>setFilterType(tab.key)}
+            className={`text-xs px-3 py-1.5 rounded-lg border transition-colors
+              ${filterType===tab.key ? (tab.cls||'bg-brand text-white border-brand') : 'bg-white border-gray-200 text-gray-500 hover:bg-gray-50'}`}>
             {tab.label}
           </button>
         ))}
@@ -516,7 +535,7 @@ export default function Customers() {
       <div className="bg-white border border-gray-100 rounded-xl overflow-hidden overflow-x-auto">
         <table className="w-full text-xs min-w-max">
           <thead><tr>
-            <th className="th">Name</th><th className="th">Since</th><th className="th">Mobile</th><th className="th">Area</th><th className="th">Address</th><th className="th">Components/Services</th><th className="th">Source</th>
+            <th className="th">Name</th><th className="th">Since</th><th className="th">Mobile</th><th className="th">Area</th><th className="th">Address</th><th className="th">Type</th><th className="th">Components/Services</th><th className="th">Source</th>
             <th className="th">Last service</th><th className="th">Follow-up</th>
             <th className="th">Pending ₹</th><th className="th">Status</th><th className="th"></th>
           </tr></thead>
@@ -538,6 +557,7 @@ export default function Customers() {
                   <td className="td">{c.mobile}</td>
                   <td className="td">{c.area}</td>
                   <td className="td">{c.address}</td>
+                  <td className="td"><span className={`badge ${c.type==='installation'?'bg-purple-100 text-purple-700 border border-purple-200':'bg-green-100 text-green-700 border border-green-200'}`}>{c.type==='installation'?'📦 Installation':'🔧 Service'}</span></td>
                   <td className="td text-xs space-y-1">
                     {(c.service_calls||[]).length > 0 ? (
                       <div className="space-y-1">
@@ -849,6 +869,13 @@ export default function Customers() {
                 <button onClick={()=>setEditModal(m=>({...m,business_type:'b2b'}))} className={`px-4 py-2 rounded-lg border text-sm ${editModal.business_type==='b2b'?'bg-brand text-white border-brand':'bg-white text-gray-600 border-gray-200'}`}>B2B</button>
               </div>
             </div>
+            <div className="col-span-2">
+              <label className="label">Customer Type</label>
+              <div className="flex gap-2">
+                <button onClick={()=>setEditModal(m=>({...m,type:'installation'}))} className={`px-4 py-2 rounded-lg border text-sm ${editModal.type==='installation'?'bg-purple-500 text-white border-purple-500':'bg-white text-gray-600 border-gray-200'}`}>📦 Installation</button>
+                <button onClick={()=>setEditModal(m=>({...m,type:'service'}))} className={`px-4 py-2 rounded-lg border text-sm ${editModal.type==='service'?'bg-green-500 text-white border-green-500':'bg-white text-gray-600 border-gray-200'}`}>🔧 Service</button>
+              </div>
+            </div>
           </div>
           <ModalFooter>
             <button className="btn" onClick={()=>setEditModal(null)}>Cancel</button>
@@ -1020,6 +1047,47 @@ export default function Customers() {
             </div>
           )}
 
+          {/* Components Used Section */}
+          {profile.purifs.length > 0 && (
+            <div className="mb-4">
+              <div className="section-title mb-3">🔧 Components Used by This Customer</div>
+              <div className="space-y-2">
+                {profile.purifs.map(p => {
+                  const componentData = spareItems.find(s => s.id === p.model)
+                  return (
+                    <div key={p.id} className="bg-gradient-to-r from-orange-50 to-amber-50 rounded-lg p-3 border border-orange-200">
+                      <div className="flex justify-between items-start mb-2">
+                        <div>
+                          <div className="font-semibold text-sm text-gray-800">{p.model_name}</div>
+                          <div className="text-xs text-gray-600 space-y-1 mt-1">
+                            <div><span className="font-medium">Serial:</span> {p.serial_no}</div>
+                            <div><span className="font-medium">Installed:</span> {p.installed_date}</div>
+                            <div><span className="font-medium">Status:</span> <span className={`badge ${p.status === 'active' ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-700'} text-xs`}>{p.status}</span></div>
+                          </div>
+                        </div>
+                        <div className="text-right bg-white rounded p-2 border border-orange-100">
+                          <div className="text-lg font-bold text-orange-600">₹{componentData?.selling_price || 'N/A'}</div>
+                          <div className="text-xs text-gray-500 font-medium">Selling Price</div>
+                        </div>
+                      </div>
+                      {componentData && (
+                        <div className="bg-white rounded p-2 border-l-4 border-orange-400 text-xs text-gray-700 space-y-1.5">
+                          <div className="grid grid-cols-2 gap-2">
+                            <div><span className="font-semibold text-gray-800">Category:</span> <span className="text-orange-700">{componentData.category}</span></div>
+                            <div><span className="font-semibold text-gray-800">Stock:</span> <span className={componentData.qty > 0 ? 'text-green-600 font-medium' : 'text-red-600 font-medium'}>{componentData.qty} units</span></div>
+                            {componentData.cost_price && <div><span className="font-semibold text-gray-800">Cost:</span> ₹{componentData.cost_price}</div>}
+                            {componentData.margin && <div><span className="font-semibold text-gray-800">Margin:</span> {componentData.margin}%</div>}
+                          </div>
+                          {componentData.description && <div className="pt-1.5 border-t border-gray-200"><span className="font-semibold text-gray-800">Details:</span> {componentData.description}</div>}
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+
           {/* Last Service Summary */}
           {profile.cust?.last_service_date && (
             <div className="mb-4 bg-gradient-to-r from-blue-50 to-purple-50 border border-blue-200 rounded-lg p-4">
@@ -1067,6 +1135,35 @@ export default function Customers() {
                     {isPending&&<span className="text-red-500"> ({fmtM(s.pending_amount)} pending)</span>}
                     {s.status==='complete'&&s.completed_at&&<span className="text-green-600 ml-1 font-normal">✓ paid {fmt12(s.completed_at)}</span>}
                   </div>
+                  
+                  {/* Components Details for this Service */}
+                  {s.spares_replaced && (
+                    <div className="mt-2 bg-orange-50 border border-orange-100 rounded p-2 text-xs">
+                      <div className="font-semibold text-orange-900 mb-1">📦 Components Used:</div>
+                      <div className="space-y-1">
+                        {s.spares_replaced.split(',').map((item, idx) => {
+                          const itemName = item.trim().replace(/\(x\d+\)$/, '').trim();
+                          const matchedComponent = spareItems.find(c => c.name.toLowerCase() === itemName.toLowerCase());
+                          return (
+                            <div key={idx} className="flex justify-between items-start bg-white rounded p-1.5 border border-orange-100">
+                              <div>
+                                <div className="font-medium text-gray-800">{item.trim()}</div>
+                                {matchedComponent && (
+                                  <div className="text-gray-600 mt-0.5 space-y-0.5">
+                                    <div><span className="font-semibold">Category:</span> {matchedComponent.category}</div>
+                                    <div><span className="font-semibold">Selling Price:</span> <span className="text-orange-600 font-bold">₹{matchedComponent.selling_price}</span></div>
+                                    {matchedComponent.cost_price && <div><span className="font-semibold">Cost:</span> ₹{matchedComponent.cost_price}</div>}
+                                  </div>
+                                )}
+                                {!matchedComponent && <div className="text-gray-400 italic text-xs mt-1">Component details not found in inventory</div>}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                  
                   {s.admin_note&&canSeeNotes&&<div className="mt-1 text-xs bg-amber-50 border-l-2 border-amber-400 px-2 py-1 text-gray-600">{s.admin_note}</div>}
                   {canEdit&&isPending&&(
                     <div className="flex gap-2 mt-1">
