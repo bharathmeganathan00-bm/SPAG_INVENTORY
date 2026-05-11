@@ -164,22 +164,22 @@ export default function Product() {
   }
 
   return (
-    <div>
-      <div className="flex items-center justify-between mb-4">
-        <h1 className="page-title mb-0">Product Management ({business.toUpperCase()})</h1>
-        <div className="flex gap-2 items-center">
+    <div className="p-2 sm:p-4">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-4 mb-4">
+        <h1 className="page-title mb-0 text-2xl sm:text-3xl">Product Management ({business.toUpperCase()})</h1>
+        <div className="flex gap-2 items-center flex-wrap">
           <div className="flex gap-1 bg-white border border-gray-200 rounded-lg p-1 text-xs">
-            {['spare', 'purifier'].map(t=>(productType===t?<button key={t} className="px-3 py-1 rounded bg-brand text-white">{t.charAt(0).toUpperCase()+t.slice(1)}s</button>:<button key={t} onClick={()=>setProductType(t)} className="px-3 py-1 text-gray-500 hover:bg-gray-50">{t.charAt(0).toUpperCase()+t.slice(1)}s</button>))}
+            {['spare', 'purifier'].map(t=>(productType===t?<button key={t} className="px-2 sm:px-3 py-1 rounded bg-brand text-white text-xs sm:text-sm">{t.charAt(0).toUpperCase()+t.slice(1)}s</button>:<button key={t} onClick={()=>setProductType(t)} className="px-2 sm:px-3 py-1 text-gray-500 hover:bg-gray-50 text-xs sm:text-sm">{t.charAt(0).toUpperCase()+t.slice(1)}s</button>))}
           </div>
           {canEdit && (
-            <button className="btn-primary btn-sm rounded-lg" onClick={() => { setImagePreview(null); setAddModal(true) }}>
+            <button className="btn-primary btn-sm rounded-lg px-3 py-1.5 text-xs sm:text-sm" onClick={() => { setImagePreview(null); setAddModal(true) }}>
               + Add {productType}
             </button>
           )}
         </div>
       </div>
 
-      <div className="bg-white border border-gray-100 rounded-xl overflow-hidden overflow-x-auto">
+      <div className="hidden md:block bg-white border border-gray-100 rounded-xl overflow-hidden overflow-x-auto">
         <table className="w-full text-xs min-w-max">
           <thead><tr>
             <th className="th">Name</th><th className="th">Model</th><th className="th">Category</th>

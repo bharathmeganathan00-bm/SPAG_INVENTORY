@@ -532,7 +532,8 @@ export default function Customers() {
         </button>
       </div>
 
-      <div className="bg-white border border-gray-100 rounded-xl overflow-hidden overflow-x-auto">
+      {/* Desktop Table View */}
+      <div className="hidden md:block bg-white border border-gray-100 rounded-xl overflow-hidden overflow-x-auto">
         <table className="w-full text-xs min-w-max">
           <thead><tr>
             <th className="th">Name</th><th className="th">Since</th><th className="th">Mobile</th><th className="th">Area</th><th className="th">Address</th><th className="th">Type</th><th className="th">Components/Services</th><th className="th">Source</th>
@@ -621,6 +622,92 @@ export default function Customers() {
           </tbody>
         </table>
         {filtered.length===0&&<p className="text-xs text-gray-400 text-center py-6">No customers found</p>}
+      </div>
+
+      {/* Mobile Card View */}
+      <div className="md:hidden space-y-3">
+        {filtered.length===0 ? (
+          <p className="text-xs text-gray-400 text-center py-6 bg-white rounded-lg">No customers found</p>
+        ) : (
+          filtered.map(c=>{
+            const pend   = (c.service_calls||[]).reduce((a,b)=>a+Number(b.pending_amount),0)
+            const sorted = (c.service_calls||[]).sort((a,b)=>new Date(b.call_datetime)-new Date(a.call_datetime))
+            const lastSvc = sorted[0] ? fmt12(sorted[0].call_datetime) : '—'
+            const lastServiceDate = c.last_service_date ? new Date(c.last_service_date) : null
+            const daysSinceService = lastServiceDate ? Math.floor((new Date() - lastServiceDate) / (1000 * 60 * 60 * 24)) : null
+            const needsFollowUp = daysSinceService && daysSinceService > 30
+            const overdue = daysSinceService && daysSinceService > 45
+            return(
+              <div key={c.id} className={`bg-white border border-gray-100 rounded-lg p-4 ${c.status==='rejected'?'opacity-70':''}`}>
+                {/* Header with name and status */}
+                <div className="flex justify-between items-start mb-3">
+                  <div className="flex-1">
+                    <h3 className="font-semibold text-gray-800 text-sm">{c.name}</h3>
+                    <p className="text-xs text-gray-600 mt-0.5">{c.mobile}</p>
+                  </div>
+                  <span className={`badge text-xs ${STATUS_COLORS[c.status]||'badge-gray'}`}>{STATUS_LABELS[c.status]||c.status}</span>
+                </div>
+
+                {/* Info grid */}
+                <div className="grid grid-cols-2 gap-2 mb-3 pb-3 border-b border-gray-200">
+                  <div className="text-xs">
+                    <span className="text-gray-600">Area:</span>
+                    <p className="font-medium text-gray-800">{c.area}</p>
+                  </div>
+                  <div className="text-xs">
+                    <span className="text-gray-600">Since:</span>
+                    <p className="font-medium text-gray-800">{c.since}</p>
+                  </div>
+                  <div className="text-xs">
+                    <span className="text-gray-600">Type:</span>
+                    <p className={`font-medium ${c.type==='installation'?'text-purple-700':'text-green-700'}`}>{c.type==='installation'?'📦 Installation':'🔧 Service'}</p>
+                  </div>
+                  <div className="text-xs">
+                    <span className="text-gray-600">Source:</span>
+                    <p className="font-medium text-gray-800">{SOURCE_LABELS[c.source]||'Unknown'}</p>
+                  </div>
+                </div>
+
+                {/* Service and payment info */}
+                <div className="mb-3 pb-3 border-b border-gray-200">
+                  <p className="text-xs font-semibold text-gray-700 mb-2">Last Service:</p>
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs text-gray-600">{lastSvc}</span>
+                    {!daysSinceService ? (
+                      <span className="text-xs text-gray-400">No service</span>
+                    ) : overdue ? (
+                      <span className="badge badge-danger text-xs">🔴 Overdue</span>
+                    ) : needsFollowUp ? (
+                      <span className="badge badge-warn text-xs">🟡 {daysSinceService}d ago</span>
+                    ) : (
+                      <span className="badge badge-ok text-xs">🟢 {daysSinceService}d ago</span>
+                    )}
+                  </div>
+                </div>
+
+                {/* Pending amount */}
+                <div className="mb-3">
+                  <p className="text-xs font-semibold text-gray-700 mb-1">Pending Amount:</p>
+                  <p className={`text-lg font-bold ${pend>0?'text-red-500':'text-green-600'}`}>
+                    {pend>0?fmtM(pend):'Clear'}
+                  </p>
+                </div>
+
+                {/* Action buttons */}
+                <div className="flex gap-2 flex-wrap pt-3 border-t border-gray-200">
+                  <button className="text-xs bg-blue-50 text-blue-700 border border-blue-200 rounded px-3 py-1.5 hover:bg-blue-100 font-medium" onClick={()=>openProfile(c.id)}>History</button>
+                  {canEdit && (
+                    <>
+                      <button className="text-xs bg-gray-50 text-gray-700 border border-gray-200 rounded px-3 py-1.5 hover:bg-gray-100" onClick={()=>setStatusModal({id:c.id,status:c.status,note:'',name:c.name})}>Status</button>
+                      <button className="text-xs bg-green-50 text-green-700 border border-green-200 rounded px-3 py-1.5 hover:bg-green-100 font-medium" onClick={()=>setEditModal({...c})}>Edit</button>
+                      <button className="text-xs bg-red-50 text-red-700 border border-red-200 rounded px-3 py-1.5 hover:bg-red-100" onClick={()=>deleteCustomer(c.id, c.name)}>Delete</button>
+                    </>
+                  )}
+                </div>
+              </div>
+            )
+          })
+        )}
       </div>
 
       {/* Add customer modal */}

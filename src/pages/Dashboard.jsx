@@ -189,15 +189,19 @@ export default function Dashboard() {
   }
 
   return (
-    <div>
-      <div className="flex items-center justify-between mb-4">
-        <h1 className="page-title mb-0">Dashboard</h1>
-        <div className="text-xs text-gray-500">Welcome, {user.name} · <span className={`badge role-${user.role}`}>{user.role}</span></div>
+    <div className="p-2 sm:p-4">
+      {/* Header - Responsive */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-4 mb-4">
+        <h1 className="page-title mb-0 text-2xl sm:text-3xl">Dashboard</h1>
+        <div className="text-xs text-gray-500 bg-gray-50 rounded-lg p-2 sm:p-3">
+          <p className="mb-1">Welcome, <span className="font-medium">{user.name}</span></p>
+          <span className={`badge role-${user.role} text-xs`}>{user.role.charAt(0).toUpperCase() + user.role.slice(1)}</span>
+        </div>
       </div>
 
       {/* Technician view */}
       {isTech && (
-        <div className="grid grid-cols-2 gap-4 mb-4">
+        <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 gap-2 sm:gap-4 mb-4">
           <div className="card border-l-4 border-amber-400">
             <div className="section-title">My bag stock</div>
             <div className="text-2xl font-medium text-amber-700">{myBag.total}</div>

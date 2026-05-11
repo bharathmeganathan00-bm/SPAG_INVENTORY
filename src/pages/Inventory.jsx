@@ -189,27 +189,25 @@ export default function Inventory() {
         ))}
       </div>
 
-      {/* Toolbar */}
-      <div className="flex gap-2 mb-3 flex-wrap">
-        <input className="input w-44" placeholder="Search items…" value={search} onChange={e=>setSearch(e.target.value)}/>
-        <select className="input w-36" value={catFilter} onChange={e=>setCatFilter(e.target.value)}>
+      {/* Toolbar - Responsive */}
+      <div className="flex flex-col sm:flex-row gap-2 mb-3">
+        <input className="input flex-1 text-sm" placeholder="Search items…" value={search} onChange={e=>setSearch(e.target.value)}/>
+        <select className="input flex-1 sm:flex-auto sm:w-32 text-sm" value={catFilter} onChange={e=>setCatFilter(e.target.value)}>
           <option value="all">All categories</option>
           {categories.map(c=><option key={c} value={c}>{c}</option>)}
         </select>
-        <select className="input w-32" value={statusFilter} onChange={e=>setStatus(e.target.value)}>
+        <select className="input flex-1 sm:flex-auto sm:w-32 text-sm" value={statusFilter} onChange={e=>setStatus(e.target.value)}>
           <option value="all">All status</option>
           <option value="ok">OK</option>
           <option value="low">Low</option>
           <option value="out">Out of stock</option>
         </select>
-        <div className="ml-auto flex gap-2">
-          {isMgr && <button className="btn-primary btn-sm rounded-lg" onClick={()=>setAddModal(true)}>+ Add item</button>}
-          <span className="text-xs text-gray-400 self-center">Click any cell to edit</span>
-        </div>
+        {isMgr && <button className="btn-primary btn-sm rounded-lg text-sm py-2" onClick={()=>setAddModal(true)}>+ Add</button>}
       </div>
+      <p className="text-xs text-gray-400 mb-3 sm:mb-0">Click any cell (desktop) to edit</p>
 
-      {/* Table */}
-      <div className="bg-white border border-gray-100 rounded-xl overflow-hidden">
+      {/* Desktop Table */}
+      <div className="hidden md:block bg-white border border-gray-100 rounded-xl overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-xs">
             <thead>
@@ -291,6 +289,81 @@ export default function Inventory() {
           </table>
         </div>
         {filtered.length===0 && <p className="text-xs text-gray-400 text-center py-8">No items found</p>}
+      </div>
+
+      {/* Mobile Card View */}
+      <div className="md:hidden space-y-2">
+        {filtered.length===0 ? (
+          <p className="text-xs text-gray-400 text-center py-8 bg-white rounded-lg">No items found</p>
+        ) : (
+          filtered.map((s,i)=>{
+            const st = s.qty===0?'danger':s.qty<=s.min_qty?'warn':'ok'
+            const lbl = s.qty===0?'Out of stock':s.qty<=s.min_qty?'Low':'OK'
+            const badgeColor = s.qty===0?'bg-red-100 text-red-700':s.qty<=s.min_qty?'bg-amber-100 text-amber-700':'bg-green-100 text-green-700'
+            return(
+              <div key={s.id} className={`${isB2C?'bg-blue-50':'bg-emerald-50'} rounded-lg p-3 border ${isB2C?'border-blue-200':'border-emerald-200'}`}>
+                {/* Item name and category */}
+                <div className="mb-2">
+                  <h3 className="font-semibold text-gray-800 text-sm">{s.name}</h3>
+                  <p className="text-xs text-gray-600">{s.category}</p>
+                </div>
+
+                {/* Stock info grid */}
+                <div className="grid grid-cols-3 gap-2 mb-2 pb-2 border-b border-gray-200">
+                  <div className="text-center">
+                    <p className="text-xs text-gray-600">Qty</p>
+                    <p className="font-bold text-gray-800">{s.qty}</p>
+                  </div>
+                  <div className="text-center">
+                    <p className="text-xs text-gray-600">Min</p>
+                    <p className="font-bold text-gray-800">{s.min_qty}</p>
+                  </div>
+                  <div className="text-center">
+                    <p className="text-xs text-gray-600">Status</p>
+                    <span className={`badge text-xs ${badgeColor}`}>{lbl}</span>
+                  </div>
+                </div>
+
+                {/* Prices - Manager only */}
+                {isMgr && (
+                  <div className="grid grid-cols-3 gap-2 mb-2 pb-2 border-b border-gray-200 text-xs">
+                    <div>
+                      <p className="text-gray-600">LP</p>
+                      <p className="font-medium text-orange-600">{fmtM(s.landing_price)}</p>
+                    </div>
+                    <div>
+                      <p className="text-gray-600">PP</p>
+                      <p className="font-medium text-green-600">{fmtM(s.purchase_price)}</p>
+                    </div>
+                    <div>
+                      <p className="text-gray-600">SP</p>
+                      <p className="font-medium text-blue-600">{fmtM(s.selling_price)}</p>
+                    </div>
+                  </div>
+                )}
+
+                {/* Notes */}
+                {s.notes && <p className="text-xs text-gray-600 mb-2 italic">{s.notes}</p>}
+
+                {/* Action buttons */}
+                <div className="flex gap-1.5 flex-wrap">
+                  {(isMgr || isAdmin) && (
+                    <>
+                      <button className="text-xs bg-green-50 text-green-700 border border-green-200 rounded px-2.5 py-1 hover:bg-green-100 font-medium" onClick={()=>setReceive(s)}>Receive</button>
+                      <button className="text-xs bg-orange-50 text-orange-700 border border-orange-200 rounded px-2.5 py-1 hover:bg-orange-100 font-medium" onClick={()=>setUseModal(s)}>Use</button>
+                    </>
+                  )}
+                  {isMgr && (
+                    <>
+                      <button className="text-xs bg-blue-50 text-blue-700 border border-blue-200 rounded px-2.5 py-1 hover:bg-blue-100" onClick={()=>setEditingCell({id:s.id,field:'name'})}>Edit</button>
+                      <button className="text-xs bg-red-50 text-red-700 border border-red-200 rounded px-2.5 py-1 hover:bg-red-100" onClick={()=>deleteItem(s.id, s.name)}>Delete</button>
+                    </>
+                  )}
+                </div>
+              </div>
+            )
+          })
+        )}
       </div>
 
       {/* Add item modal — manager only */}

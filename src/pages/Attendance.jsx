@@ -194,40 +194,40 @@ const Attendance = () => {
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 py-8 px-4">
+    <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 py-4 sm:py-8 px-3 sm:px-4">
       <div className="max-w-4xl mx-auto">
-        {/* Header */}
-        <div className="text-center mb-8">
-          <div className="flex justify-center mb-4">
-            <div className="w-20 h-20 bg-white rounded-full shadow-lg flex items-center justify-center">
-              <span className="text-4xl">🏢</span>
+        {/* Header - Responsive */}
+        <div className="text-center mb-6 sm:mb-8">
+          <div className="flex justify-center mb-3 sm:mb-4">
+            <div className="w-16 sm:w-20 h-16 sm:h-20 bg-white rounded-full shadow-lg flex items-center justify-center">
+              <span className="text-2xl sm:text-4xl">🏢</span>
             </div>
           </div>
-          <h1 className="text-4xl font-bold text-gray-800 mb-2">Smart Attendance</h1>
-          <p className="text-gray-600 text-lg">Office Check-in System</p>
-          <p className="text-gray-500 mt-2 text-sm">
+          <h1 className="text-2xl sm:text-4xl font-bold text-gray-800 mb-1 sm:mb-2">Smart Attendance</h1>
+          <p className="text-gray-600 text-base sm:text-lg">Office Check-in System</p>
+          <p className="text-gray-500 mt-2 text-xs sm:text-sm">
             📅 {formatDate(getTodayDate())}
           </p>
         </div>
 
-        {/* Logged-in User Info */}
-        <div className="bg-white rounded-2xl shadow-lg p-8 mb-8">
+        {/* Logged-in User Info - Responsive */}
+        <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-8 mb-6 sm:mb-8">
           <div className="text-center">
-            <div className="w-16 h-16 bg-blue-500 text-white rounded-full flex items-center justify-center mx-auto mb-4 text-2xl">
+            <div className="w-12 sm:w-16 h-12 sm:h-16 bg-blue-500 text-white rounded-full flex items-center justify-center mx-auto mb-3 sm:mb-4 text-lg sm:text-2xl">
               👤
             </div>
-            <h2 className="text-2xl font-bold text-gray-800">
+            <h2 className="text-lg sm:text-2xl font-bold text-gray-800">
               {user?.user_metadata?.full_name || user?.email || 'Tech Person'}
             </h2>
-            <p className="text-gray-600 mt-2">User ID: <span className="font-mono text-blue-600">{user?.id.substring(0, 8)}</span></p>
-            <p className="text-gray-500 text-sm mt-1">Logged in as: <strong>{user?.role || 'technician'}</strong></p>
+            <p className="text-gray-600 mt-2 text-xs sm:text-sm">User ID: <span className="font-mono text-blue-600">{user?.id.substring(0, 8)}</span></p>
+            <p className="text-gray-500 text-xs sm:text-sm mt-1">Logged in as: <strong>{user?.role || 'technician'}</strong></p>
           </div>
         </div>
 
-        <div className="grid md:grid-cols-2 gap-8">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-8">
           {/* Quick Mark Attendance */}
           <div>
-            <div className="bg-white rounded-2xl shadow-lg p-8">
+            <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-8">
               <h2 className="text-2xl font-bold text-gray-800 mb-6">Mark Attendance</h2>
               
               {scanMode ? (

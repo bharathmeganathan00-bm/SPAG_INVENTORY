@@ -343,13 +343,13 @@ export default function EMI() {
   if (loading) return <div className="text-center py-8">Loading...</div>
 
   return (
-    <div>
-      <div className="flex items-center justify-between mb-4">
-        <h1 className="page-title mb-0">EMI Management</h1>
-        <div className="flex gap-2 bg-gray-100 p-1 rounded-lg">
+    <div className="p-2 sm:p-4">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-4 mb-4">
+        <h1 className="page-title mb-0 text-2xl sm:text-3xl">EMI Management</h1>
+        <div className="flex gap-1 bg-gray-100 p-1 rounded-lg">
           <button
             onClick={() => setActiveTab('pending')}
-            className={`px-4 py-2 rounded-md font-medium transition ${
+            className={`px-3 sm:px-4 py-2 rounded-md font-medium text-xs sm:text-sm transition ${
               activeTab === 'pending'
                 ? 'bg-brand text-white'
                 : 'text-gray-600 hover:bg-gray-200'
@@ -359,7 +359,7 @@ export default function EMI() {
           </button>
           <button
             onClick={() => setActiveTab('history')}
-            className={`px-4 py-2 rounded-md font-medium transition ${
+            className={`px-3 sm:px-4 py-2 rounded-md font-medium text-xs sm:text-sm transition ${
               activeTab === 'history'
                 ? 'bg-brand text-white'
                 : 'text-gray-600 hover:bg-gray-200'

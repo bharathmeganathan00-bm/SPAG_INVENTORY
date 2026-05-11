@@ -37,18 +37,18 @@ export default function Users() {
   }
 
   return (
-    <div>
-      <div className="flex items-center justify-between mb-4">
-        <h1 className="page-title mb-0">Users</h1>
+    <div className="p-2 sm:p-4">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-4 mb-4">
+        <h1 className="page-title mb-0 text-2xl sm:text-3xl">Users</h1>
         {isMgr && (
-          <button className="btn-primary btn-sm rounded-lg"
+          <button className="btn-primary btn-sm rounded-lg px-3 py-1.5 text-xs sm:text-sm whitespace-nowrap"
             onClick={()=>{ setForm({name:'',phone:'',password:'',role:'technician',area:'',status:'active'}); setModal('add') }}>
             + Add user
           </button>
         )}
       </div>
 
-      <div className="bg-white border border-gray-100 rounded-xl overflow-hidden">
+      <div className="hidden md:block bg-white border border-gray-100 rounded-xl overflow-hidden">
         <table className="w-full text-xs">
           <thead><tr>
             <th className="th">Name</th><th className="th">Phone</th>
