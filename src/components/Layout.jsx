@@ -7,6 +7,7 @@ import spagImage from '../images/spag-image.png'
 
 const NAV = [
   { to:'/',            label:'Dashboard',    icon:'▦', roles:['admin','manager','technician'] },
+  { to:'/attendance',  label:'📍 Mark Attendance',icon:'✓', roles:['admin','manager','technician'] },
   { to:'/inventory',   label:'Inventory',    icon:'◈', roles:['admin','manager'] },
   { to:'/zones',       label:'Zones',        icon:'◎', roles:['admin','manager'] },
   { to:'/jobs',        label:'Jobs',         icon:'✎', roles:['admin','manager','technician'] },
@@ -22,6 +23,7 @@ const NAV = [
   { to:'/jobhistory',  label:'Job History',  icon:'📋', roles:['admin','manager'] },
   { to:'/jobreports',  label:'Job Reports',  icon:'📊', roles:['admin','manager'] },
   { to:'/servicecalls',label:'Service Calls',icon:'☎', roles:['admin','manager'] },
+  { to:'/attendance-tracker',label:'📊 Attendance',icon:'📈', roles:['admin','manager'] },
 ]
 
 export default function Layout() {

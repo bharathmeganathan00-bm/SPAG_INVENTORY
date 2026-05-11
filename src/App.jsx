@@ -19,6 +19,9 @@ import Users      from './pages/Users'
 import JobHistory from './pages/JobHistory'
 import JobReports from './pages/JobReports'
 import ServiceCalls from './pages/ServicesCall'
+import Attendance from './pages/Attendance'
+import QRScanner from './pages/QRScanner'
+import AttendanceTracker from './pages/AttendanceTracker'
 
 function Protected({ children, roles }) {
   const { user } = useAuth()
@@ -32,6 +35,13 @@ function AppRoutes() {
   return (
     <Routes>
       <Route path="/login" element={user ? <Navigate to="/" replace /> : <Login />} />
+      
+      {/* Protected attendance marking - requires login */}
+      <Route path="/attendance" element={<Protected><Attendance /></Protected>} />
+      
+      {/* Public QR scanner route - can scan, then redirects to /attendance */}
+      <Route path="/qr-scanner" element={<QRScanner />} />
+      
       <Route path="/" element={<Protected><Layout /></Protected>}>
         <Route index element={<Dashboard />} />
         <Route path="inventory"  element={<Protected roles={['admin','manager']}><Inventory /></Protected>} />
@@ -49,6 +59,8 @@ function AppRoutes() {
         <Route path="jobhistory" element={<Protected roles={['admin','manager']}><JobHistory /></Protected>} />
         <Route path="jobreports" element={<Protected roles={['admin','manager']}><JobReports /></Protected>} />
         <Route path="servicecalls" element={<Protected roles={['admin','manager']}><ServiceCalls /></Protected>} />
+        {/* Attendance tracking route - requires authentication */}
+        <Route path="attendance-tracker" element={<Protected roles={['admin','manager']}><AttendanceTracker /></Protected>} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
