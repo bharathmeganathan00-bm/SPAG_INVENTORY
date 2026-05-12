@@ -107,32 +107,34 @@ export default function Jobs() {
     completed:'badge-ok', flagged:'badge-danger' }
 
   return (
-    <div>
-      <div className="flex items-center justify-between mb-4">
-        <h1 className="page-title mb-0">Jobs</h1>
-        <div className="flex gap-2 items-center">
+    <div className="p-2 sm:p-4">
+      {/* Header - Responsive */}
+      <div className="flex flex-col sm:flex-row gap-2 sm:gap-4 mb-4">
+        <h1 className="page-title mb-0 text-2xl sm:text-3xl">Jobs</h1>
+        <div className="flex-1 flex flex-col sm:flex-row gap-2">
           <input 
             type="text" 
             placeholder="Search jobs..." 
             value={search} 
             onChange={e=>setSearch(e.target.value)} 
-            className="input w-full sm:w-64" 
+            className="input flex-1 text-sm" 
           />
-          <div className="flex gap-1 bg-white border border-gray-200 rounded-lg p-1 text-xs">
+          <div className="flex gap-1 bg-white border border-gray-200 rounded-lg p-1 text-xs flex-wrap sm:flex-nowrap">
             <button onClick={()=>setActiveTab('active')}
-              className={`px-3 py-1.5 rounded transition-colors ${activeTab==='active'?'bg-brand text-white':'text-gray-500 hover:bg-gray-50'}`}>
-              Active Jobs
+              className={`px-2 sm:px-3 py-1.5 rounded transition-colors text-xs sm:text-sm ${activeTab==='active'?'bg-brand text-white':'text-gray-500 hover:bg-gray-50'}`}>
+              Active
             </button>
             <button onClick={()=>setActiveTab('completed')}
-              className={`px-3 py-1.5 rounded transition-colors ${activeTab==='completed'?'bg-brand text-white':'text-gray-500 hover:bg-gray-50'}`}>
-              Completed Jobs
+              className={`px-2 sm:px-3 py-1.5 rounded transition-colors text-xs sm:text-sm ${activeTab==='completed'?'bg-brand text-white':'text-gray-500 hover:bg-gray-50'}`}>
+              Completed
             </button>
           </div>
-          {canCreate && <button className="btn-primary btn-sm rounded-lg" onClick={()=>setModal(true)}>+ New job</button>}
+          {canCreate && <button className="btn-primary btn-sm rounded-lg text-xs sm:text-sm py-2" onClick={()=>setModal(true)}>+ New</button>}
         </div>
       </div>
 
-      <div className="bg-white border border-gray-100 rounded-xl overflow-hidden overflow-x-auto">
+      {/* Desktop Table */}
+      <div className="hidden md:block bg-white border border-gray-100 rounded-xl overflow-hidden overflow-x-auto">
         <table className="w-full text-xs min-w-max">
           <thead><tr>
             <th className="th">Customer</th><th className="th">Mobile</th><th className="th">Zone</th><th className="th">Technician</th>
@@ -164,6 +166,49 @@ export default function Jobs() {
           </tbody>
         </table>
         {filtered.length===0 && <p className="text-xs text-gray-400 text-center py-8">No jobs found</p>}
+      </div>
+
+      {/* Mobile Card View */}
+      <div className="md:hidden space-y-2">
+        {filtered.length===0 ? (
+          <p className="text-xs text-gray-400 text-center py-8 bg-white rounded-lg">No jobs found</p>
+        ) : (
+          filtered.map(j=>(
+            <div key={j.id} className="bg-white border border-gray-100 rounded-lg p-3 cursor-pointer hover:bg-gray-50 active:scale-95" onClick={()=>setDetail(j)}>
+              {/* Customer and status */}
+              <div className="flex justify-between items-start mb-2">
+                <div className="flex-1">
+                  <h3 className="font-semibold text-gray-800 text-sm">{j.customer_name}</h3>
+                  <p className="text-xs text-gray-600">{j.customer_location}</p>
+                </div>
+                <span className={`badge text-xs ${statusColor[j.status]||'badge-gray'}`}>{j.status}</span>
+              </div>
+
+              {/* Job details grid */}
+              <div className="grid grid-cols-2 gap-2 mb-2 pb-2 border-b border-gray-200 text-xs">
+                <div>
+                  <p className="text-gray-600">Service</p>
+                  <p className="font-medium text-gray-800">{j.service_type}</p>
+                </div>
+                <div>
+                  <p className="text-gray-600">Technician</p>
+                  <p className="font-medium text-gray-800">{j.assigned_to_name || '—'}</p>
+                </div>
+                <div>
+                  <p className="text-gray-600">Zone</p>
+                  <p className="font-medium text-gray-800">{zones.find(z=>z.id===j.zone_id)?.name || '—'}</p>
+                </div>
+                <div>
+                  <p className="text-gray-600">Hours</p>
+                  <p className="font-medium text-gray-800">{j.working_hours}h {j.working_minutes}m</p>
+                </div>
+              </div>
+
+              {/* Meta info */}
+              <p className="text-xs text-gray-500">Created {fmt12(j.created_at)}</p>
+            </div>
+          ))
+        )}
       </div>
 
       {/* New job modal */}

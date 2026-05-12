@@ -280,34 +280,35 @@ export default function TechTracker() {
   })()
 
   return (
-    <div>
-      <div className="flex items-center justify-between mb-4">
-        <h1 className="page-title mb-0">Tech Tracker</h1>
+    <div className="p-2 sm:p-4">
+      {/* Header - Responsive */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-4 mb-4">
+        <h1 className="page-title mb-0 text-2xl sm:text-3xl">Tech Tracker</h1>
         {extraReqs.length > 0 && isMgr && (
-          <span className="badge badge-purple">{extraReqs.length} extra hour request{extraReqs.length>1?'s':''} pending</span>
+          <span className="badge badge-purple text-xs sm:text-sm">{extraReqs.length} extra hour request{extraReqs.length>1?'s':''} pending</span>
         )}
       </div>
 
       {isMgr && (
-        <div className="mb-4">
-          <div className="flex gap-1.5 flex-wrap items-center">
+        <div className="mb-4 overflow-x-auto">
+          <div className="flex gap-1.5 flex-wrap items-center whitespace-nowrap pb-2">
             <span className="text-xs text-gray-500 mr-1">View by tech:</span>
             <button onClick={()=>setSelectedTech(null)}
-              className={`px-3 py-1 rounded-full text-xs font-medium transition-colors border ${!selectedTech ? 'bg-brand text-white border-brand' : 'bg-white text-gray-500 border-gray-200 hover:bg-gray-50'}`}>
-              All active
+              className={`px-2 sm:px-3 py-1 rounded-full text-xs font-medium transition-colors border ${!selectedTech ? 'bg-brand text-white border-brand' : 'bg-white text-gray-500 border-gray-200 hover:bg-gray-50'}`}>
+              All
             </button>
             {allTechs.map(t => (
               <button key={t.id} onClick={()=>{ setSelectedTech(t.id); setTechTabMode('active') }}
-                className={`px-3 py-1 rounded-full text-xs font-medium transition-colors border ${selectedTech===t.id ? 'bg-emerald-500 text-white border-emerald-500' : 'bg-white text-gray-500 border-gray-200 hover:bg-gray-50'}`}>
-                {t.name}
+                className={`px-2 sm:px-3 py-1 rounded-full text-xs font-medium transition-colors border ${selectedTech===t.id ? 'bg-emerald-500 text-white border-emerald-500' : 'bg-white text-gray-500 border-gray-200 hover:bg-gray-50'}`}>
+                {t.name.split(' ')[0]}
               </button>
             ))}
           </div>
           {selectedTech && (
             <div className="flex gap-1 mt-2 border-b border-gray-100">
-              {[['active',"Active jobs"],['today',"Today's jobs"]].map(([k,l])=>(
+              {[['active',"Active"],['today',"Today"]].map(([k,l])=>(
                 <button key={k} onClick={()=>setTechTabMode(k)}
-                  className={`tab-btn ${techTabMode===k?'tab-active':'tab-inactive'}`}>{l}</button>
+                  className={`tab-btn text-xs sm:text-sm ${techTabMode===k?'tab-active':'tab-inactive'}`}>{l}</button>
               ))}
             </div>
           )}

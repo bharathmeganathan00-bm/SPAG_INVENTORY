@@ -123,26 +123,27 @@ export default function BagStock() {
   }) : []
 
   return (
-    <div>
-      <div className="flex items-center justify-between mb-4">
-        <h1 className="page-title mb-0">Bag Stock</h1>
-        <div className="flex gap-2 items-center">
+    <div className="p-2 sm:p-4">
+      {/* Header - Responsive */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-4 mb-4">
+        <h1 className="page-title mb-0 text-2xl sm:text-3xl">Bag Stock</h1>
+        <div className="flex gap-2 items-center flex-wrap">
           {!isTech && (
-            <select className="input w-36 text-xs" value={selTech} onChange={e=>{setSelTech(e.target.value);loadBag(e.target.value)}}>
+            <select className="input w-full sm:w-36 text-xs py-1.5" value={selTech} onChange={e=>{setSelTech(e.target.value);loadBag(e.target.value)}}>
               {techs.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}
             </select>
           )}
           {(isAdmin || isMgr) && (
-            <button className="btn-primary btn-sm rounded-lg" onClick={()=>setDispatch(true)}>+ Dispatch stock</button>
+            <button className="btn-primary btn-sm rounded-lg px-3 py-1.5 text-xs sm:text-sm" onClick={()=>setDispatch(true)}>+ Dispatch</button>
           )}
         </div>
       </div>
 
-      {/* Tabs */}
-      <div className="flex gap-1 mb-4 border-b border-gray-100">
-        {[['current','Current stock'],['used','Used up'],['history','History']].map(([k,l])=>(
+      {/* Tabs - Responsive */}
+      <div className="flex gap-1 mb-4 border-b border-gray-100 overflow-x-auto pb-2">
+        {[['current','Current'],['used','Used'],['history','History']].map(([k,l])=>(
           <button key={k} onClick={()=>{setTab(k); if(k!=='history') setSelectedMonth('')}} 
-            className={`tab-btn ${tab===k?'tab-active':'tab-inactive'}`}>{l}</button>
+            className={`tab-btn text-xs sm:text-sm whitespace-nowrap ${tab===k?'tab-active':'tab-inactive'}`}>{l}</button>
         ))}
       </div>
 
@@ -150,7 +151,7 @@ export default function BagStock() {
       {tab === 'history' && (
         <div className="mb-4">
           <select 
-            className="input w-40 text-xs" 
+            className="input w-full sm:w-40 text-xs py-1.5" 
             value={selectedMonth} 
             onChange={e=>setSelectedMonth(e.target.value)}
           >
@@ -162,7 +163,7 @@ export default function BagStock() {
         </div>
       )}
 
-      {/* Summary */}
+      {/* Summary - Responsive Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 sm:gap-3 mb-4">
         {tab === 'history' ? (
           [
@@ -172,7 +173,7 @@ export default function BagStock() {
           ].map(m=>(
             <div key={m.l} className={`${m.bg} rounded-xl p-3`}>
               <div className="text-xs text-gray-500 mb-1">{m.l}</div>
-              <div className={`text-xl font-medium ${m.c}`}>{m.v}</div>
+              <div className={`text-lg sm:text-xl font-medium ${m.c}`}>{m.v}</div>
             </div>
           ))
         ) : (
@@ -189,8 +190,8 @@ export default function BagStock() {
         )}
       </div>
 
-      {/* Bag table */}
-      <div className="bg-white border border-gray-100 rounded-xl overflow-hidden overflow-x-auto">
+      {/* Bag table - Desktop View */}
+      <div className="hidden md:block bg-white border border-gray-100 rounded-xl overflow-hidden overflow-x-auto">
         <table className="w-full text-xs min-w-max">
           <thead><tr>
             {tab === 'history' ? (
@@ -254,6 +255,72 @@ export default function BagStock() {
           {tab==='current'?'No items in bag':tab==='used'?'No used-up items':'No historical data'}
           {tab==='history' && selectedMonth ? ' for selected month' : ''}
         </p>}
+      </div>
+
+      {/* Mobile Card View */}
+      <div className="md:hidden space-y-2">
+        {displayed.length===0 ? (
+          <p className="text-xs text-gray-400 text-center py-8 bg-white rounded-lg border border-gray-100">
+            {tab==='current'?'No items in bag':tab==='used'?'No used-up items':'No historical data'}
+            {tab==='history' && selectedMonth ? ' for selected month' : ''}
+          </p>
+        ) : (
+          displayed.map(b=>(
+            <div key={b.id} className="bg-white border border-gray-100 rounded-lg p-3">
+              {/* Item name and status */}
+              <div className="flex justify-between items-start mb-2">
+                <div className="flex-1">
+                  <h3 className="font-semibold text-gray-800 text-sm">{b.stock_name}</h3>
+                  <p className="text-xs text-gray-600">{b.category}</p>
+                </div>
+                <span className={`badge text-xs ${b.business==='b2c'?'badge-b2c':'badge-b2b'}`}>{b.business?.toUpperCase()}</span>
+              </div>
+
+              {/* Details grid */}
+              <div className="grid grid-cols-2 gap-2 mb-2 pb-2 border-b border-gray-200 text-xs">
+                {tab === 'history' ? (
+                  <>
+                    <div>
+                      <p className="text-gray-600">Qty Used</p>
+                      <p className="font-medium">{b.qty_dispatched}</p>
+                    </div>
+                    <div>
+                      <p className="text-gray-600">Date</p>
+                      <p className="font-medium">{fmt12(b.last_used_at || b.dispatched_at)}</p>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div>
+                      <p className="text-gray-600">Dispatched</p>
+                      <p className="font-medium">{b.qty_dispatched}</p>
+                    </div>
+                    <div>
+                      <p className="text-gray-600">Remaining</p>
+                      <p className={`font-medium ${b.remaining_qty===0?'text-gray-400':b.remaining_qty<=2?'text-amber-600':'text-green-700'}`}>{b.remaining_qty}</p>
+                    </div>
+                    <div>
+                      <p className="text-gray-600">By</p>
+                      <p className="font-medium text-gray-700">{b.dispatched_by}</p>
+                    </div>
+                    <div>
+                      <p className="text-gray-600">Date</p>
+                      <p className="font-medium text-gray-700">{fmt12(b.dispatched_at)}</p>
+                    </div>
+                  </>
+                )}
+              </div>
+
+              {/* Actions */}
+              {!tab === 'history' && b.remaining_qty > 0 && (
+                <div className="flex gap-2">
+                  <button className="btn btn-sm flex-1" onClick={()=>setUseModal(b)}>Use</button>
+                  {(isAdmin||isMgr) && <button className="btn btn-sm flex-1 text-amber-600 border-amber-200" onClick={()=>returnToInventory(b)}>Return</button>}
+                </div>
+              )}
+            </div>
+          ))
+        )}
       </div>
 
       {/* Dispatch modal — admin only */}

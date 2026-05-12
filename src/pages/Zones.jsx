@@ -70,19 +70,21 @@ export default function Zones() {
   }
 
   return (
-    <div>
-      <div className="flex items-center justify-between mb-4">
-        <h1 className="page-title mb-0">Zones</h1>
-        <div className="text-xs text-gray-400">Around Kanchipuram Bus Stand — {zones.length} zones</div>
+    <div className="p-2 sm:p-4">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-4 mb-4">
+        <div>
+          <h1 className="page-title mb-0 text-2xl sm:text-3xl">Zones</h1>
+          <div className="text-xs text-gray-400">Around Kanchipuram Bus Stand — {zones.length} zones</div>
+        </div>
         {isMgr && (
-          <button className="btn-primary btn-sm rounded-lg"
+          <button className="btn-primary btn-sm rounded-lg px-3 py-1.5 text-xs sm:text-sm whitespace-nowrap"
             onClick={()=>{ setForm({name:'',description:'',color:'#185FA5',km_from_kpm:0}); setModal('add') }}>
             + Add zone
           </button>
         )}
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-1 lg:grid-cols-2 gap-2 sm:gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 gap-2 sm:gap-4">
         {zones.map(z => {
           const zTechs = assignments.filter(a=>a.zone_id===z.id)
           return (
