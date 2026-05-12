@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
+import { useBusiness } from '../context/BusinessContext'
 import { fmt12, fmtD, fmtM } from '../lib/utils'
 import Modal, { ModalFooter } from '../components/Modal'
 
@@ -16,6 +17,7 @@ const SOURCE_LABELS = { online:'Online', offline:'Offline' }
 
 export default function Customers() {
   const { user } = useAuth()
+  const { branch } = useBusiness()
   const [activeTab, setActiveTab] = useState('b2c')
   const [customers, setCustomers] = useState([])
   const [spareItems, setSpareItems] = useState([])
@@ -37,12 +39,19 @@ export default function Customers() {
   const [selectedCategory, setSelectedCategory] = useState('')
   const [categorySearch, setCategorySearch] = useState('')
   const [selectedSpares, setSelectedSpares] = useState([])
-  const [form, setForm]           = useState({ name:'', mobile:'', address:'', area:'', business_type:'b2c', source:'offline', since: new Date().toISOString().split('T')[0], mention:'', total_amount:'', initial_amount:'', pending_amount:'', purifier_model_id:'', type:'installation' })
+  const [form, setForm]           = useState({ name:'', mobile:'', address:'', area:'', customer_id:'', business_type:'b2c', source:'offline', since: new Date().toISOString().split('T')[0], mention:'', total_amount:'', initial_amount:'', pending_amount:'', purifier_model_id:'', type:'installation', branch: 'branch_1' })
   const [filterType, setFilterType] = useState('all')
   const canEdit     = user.role === 'admin' || user.role === 'manager'
   const canSeeNotes = user.role !== 'technician'
 
   useEffect(() => { load() }, [activeTab])
+
+  // Reset form business_type when switching tabs
+  useEffect(() => {
+    if (!addModal) {
+      setForm(f => ({ ...f, business_type: activeTab }))
+    }
+  }, [activeTab, addModal])
 
   async function load() {
     const { data: modelsData } = await supabase.from('stock').select('*').order('category')
@@ -130,7 +139,8 @@ export default function Customers() {
         name: form.name, 
         mobile: form.mobile, 
         address: form.address, 
-        area: form.area, 
+        area: form.area,
+        customer_id: form.customer_id || null,
         business_type: activeTab, 
         source: form.source || 'offline', 
         status:'pending', 
@@ -138,7 +148,8 @@ export default function Customers() {
         type: formType,
         total_amount: totalAmt,
         initial_amount: initialAmt,
-        purifier_model_id: form.purifier_model_id || null
+        purifier_model_id: form.purifier_model_id || null,
+        branch: form.branch || 'branch_1'
       }).select()
       
       if (insertError) {
@@ -175,14 +186,14 @@ export default function Customers() {
       
       await supabase.from('update_log').insert({
         by_user_id: user.id, by_name: user.name, by_role: user.role,
-        category: 'customer', description: `New ${activeTab.toUpperCase()} customer added: ${form.name}`
+        category: 'customer', description: `New ${activeTab.toUpperCase()} customer added: ${form.name} (ID: ${form.customer_id || 'auto-generated'})`
       })
       
       setAddModal(false)
       setSelectedCategory('')
       setCategorySearch('')
       setSelectedSpares([])
-      setForm({ name:'', mobile:'', address:'', area:'', business_type:activeTab, source:'offline', since: new Date().toISOString().split('T')[0], mention:'', total_amount:'', initial_amount:'', pending_amount:'', type:'installation' })
+      setForm({ name:'', mobile:'', address:'', area:'', customer_id:'', business_type:activeTab, source:'offline', since: new Date().toISOString().split('T')[0], mention:'', total_amount:'', initial_amount:'', pending_amount:'', type:'installation', branch: 'branch_1' })
       alert(`Customer "${form.name}" added successfully!`)
       load()
     } catch (err) {
@@ -197,7 +208,7 @@ export default function Customers() {
     await supabase.from('customers').update(updates).eq('id', id)
     await supabase.from('update_log').insert({
       by_user_id: user.id, by_name: user.name, by_role: user.role,
-      category: 'customer', description: `Customer updated: ${editModal.name}`
+      category: 'customer', description: `Customer updated: ${editModal.name} (ID: ${editModal.customer_id || 'auto-generated'})`
     })
     setEditModal(null)
     load()
@@ -339,7 +350,15 @@ export default function Customers() {
     .filter(c => filterStatus==='all' ? true : c.status===filterStatus)
     .filter(c => filterSource==='all' ? true : c.source===filterSource)
     .filter(c => filterType==='all' ? true : c.type===filterType)
-    .filter(c => c.name.toLowerCase().includes(search.toLowerCase()) || c.mobile.includes(search))
+    .filter(c => {
+      const searchTerm = search.toLowerCase().trim()
+      if (!searchTerm) return true
+      return (
+        c.name.toLowerCase().includes(searchTerm) || 
+        (c.mobile && c.mobile.toLowerCase().includes(searchTerm)) || 
+        (c.customer_id && String(c.customer_id).toLowerCase().includes(searchTerm))
+      )
+    })
     .filter(c => {
       if (!filterFromDate && !filterToDate) return true
       const customerDate = new Date(c.since)
@@ -422,8 +441,8 @@ export default function Customers() {
           </div>
         </div>
         <div className="flex gap-2">
-          <input className="input w-44" placeholder="Search name / mobile..." value={search} onChange={e=>setSearch(e.target.value)} />
-          {canEdit && <button className="btn-primary btn-sm rounded-lg" onClick={()=>{setFormType('installation'); setForm({ name:'', mobile:'', address:'', area:'', business_type:activeTab, source:'offline', since: new Date().toISOString().split('T')[0], mention:'', total_amount:'', initial_amount:'', pending_amount:'', purifier_model_id:'', type:'installation' }); setSelectedCategory(''); setCategorySearch(''); setSelectedSpares([]); setAddModal(true)}}>+ Add customer</button>}
+          <input className="input w-44" placeholder="Search name / mobile / ID..." value={search} onChange={e=>setSearch(e.target.value)} />
+          {canEdit && <button className="btn-primary btn-sm rounded-lg" onClick={()=>{setFormType('installation'); setForm({ name:'', mobile:'', address:'', area:'', customer_id:'', business_type:activeTab, source:'offline', since: new Date().toISOString().split('T')[0], mention:'', total_amount:'', initial_amount:'', pending_amount:'', purifier_model_id:'', type:'installation' }); setSelectedCategory(''); setCategorySearch(''); setSelectedSpares([]); setAddModal(true)}}>+ Add customer</button>}
         </div>
       </div>
 
@@ -535,7 +554,7 @@ export default function Customers() {
       <div className="bg-white border border-gray-100 rounded-xl overflow-hidden overflow-x-auto">
         <table className="w-full text-xs min-w-max">
           <thead><tr>
-            <th className="th">Name</th><th className="th">Since</th><th className="th">Mobile</th><th className="th">Area</th><th className="th">Address</th><th className="th">Type</th><th className="th">Components/Services</th><th className="th">Source</th>
+            <th className="th">Customer ID</th><th className="th">Name</th><th className="th">Since</th><th className="th">Mobile</th><th className="th">Area</th><th className="th">Address</th><th className="th">Type</th><th className="th">Components/Services</th><th className="th">Source</th>
             <th className="th">Last service</th><th className="th">Follow-up</th>
             <th className="th">Pending ₹</th><th className="th">Status</th><th className="th"></th>
           </tr></thead>
@@ -550,6 +569,9 @@ export default function Customers() {
               const overdue = daysSinceService && daysSinceService > 45
               return(
                 <tr key={c.id} className={`hover:bg-gray-50 ${c.status==='rejected'?'opacity-60':''}`}>
+                  <td className="td">
+                    <div className="text-xs font-medium text-blue-600 bg-blue-50 px-2 py-1 rounded">{c.customer_id || '—'}</div>
+                  </td>
                   <td className="td">
                     <div className="font-medium">{c.name}</div>
                   </td>
@@ -657,6 +679,7 @@ export default function Customers() {
             {/* Basic Customer Info */}
             <div className="grid grid-cols-2 gap-3">
               <div><label className="label">Name</label><input className="input" value={form.name} onChange={e=>setForm(f=>({...f,name:e.target.value}))}/></div>
+              <div><label className="label">Customer ID (Auto-generated)</label><input className="input" value={form.customer_id} onChange={e=>setForm(f=>({...f,customer_id:e.target.value}))} placeholder="Auto-generated"/></div>
               <div><label className="label">Mobile</label><input className="input" value={form.mobile} onChange={e=>setForm(f=>({...f,mobile:e.target.value}))}/></div>
               <div><label className="label">Area</label><input className="input" value={form.area} onChange={e=>setForm(f=>({...f,area:e.target.value}))}/></div>
               <div><label className="label">Source</label>
@@ -815,6 +838,17 @@ export default function Customers() {
                 <button onClick={()=>setForm(f=>({...f,business_type:'b2b'}))} className={`px-4 py-2 rounded-lg border text-sm ${form.business_type==='b2b'?'bg-brand text-white border-brand':'bg-white text-gray-600 border-gray-200'}`}>B2B</button>
               </div>
             </div>
+
+            <div>
+              <label className="label">🏢 Branch</label>
+              <button onClick={()=>setForm(f=>({...f,branch:'branch_1'}))} className={`w-full px-4 py-3 rounded-lg border-2 font-medium transition-colors text-sm
+                ${form.branch==='branch_1' 
+                  ? 'bg-green-50 border-green-500 text-green-700' 
+                  : 'bg-white border-gray-200 text-gray-600 hover:bg-gray-50'}`}
+              >
+                ✓ Branch 1
+              </button>
+            </div>
           </div>
           <ModalFooter>
             <button className="btn" onClick={()=>{setAddModal(false); setSelectedCategory(''); setCategorySearch(''); setSelectedSpares([])}}>Cancel</button>
@@ -828,6 +862,7 @@ export default function Customers() {
         <Modal title={`Edit customer: ${editModal.name}`} onClose={()=>setEditModal(null)}>
           <div className="grid grid-cols-2 gap-3">
             <div><label className="label">Name</label><input className="input" value={editModal.name} onChange={e=>setEditModal(m=>({...m,name:e.target.value}))}/></div>
+            <div><label className="label">Customer ID</label><input className="input" value={editModal.customer_id||''} onChange={e=>setEditModal(m=>({...m,customer_id:e.target.value}))}/></div>
             <div><label className="label">Mobile</label><input className="input" value={editModal.mobile} onChange={e=>setEditModal(m=>({...m,mobile:e.target.value}))}/></div>
             <div><label className="label">Area</label><input className="input" value={editModal.area} onChange={e=>setEditModal(m=>({...m,area:e.target.value}))}/></div>
             <div><label className="label">Source</label>

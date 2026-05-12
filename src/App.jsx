@@ -22,6 +22,7 @@ import ServiceCalls from './pages/ServicesCall'
 import Attendance from './pages/Attendance'
 import QRScanner from './pages/QRScanner'
 import AttendanceTracker from './pages/AttendanceTracker'
+import LeavePermission from './pages/LeavePermission'
 
 function Protected({ children, roles }) {
   const { user } = useAuth()
@@ -61,6 +62,8 @@ function AppRoutes() {
         <Route path="servicecalls" element={<Protected roles={['admin','manager']}><ServiceCalls /></Protected>} />
         {/* Attendance tracking route - requires authentication */}
         <Route path="attendance-tracker" element={<Protected roles={['admin','manager']}><AttendanceTracker /></Protected>} />
+        {/* Leave & Permission - accessible to all authenticated users */}
+        <Route path="leave-permission" element={<Protected><LeavePermission /></Protected>} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

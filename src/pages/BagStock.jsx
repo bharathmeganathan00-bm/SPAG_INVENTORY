@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
+import { useBusiness } from '../context/BusinessContext'
 import { fmt12, logAction } from '../lib/utils'
 import Modal, { ModalFooter } from '../components/Modal'
 
 export default function BagStock() {
   const { user }            = useAuth()
+  const { branch }          = useBusiness()
   const [bags, setBags]     = useState([])
   const [stock, setStock]   = useState([])
   const [techs, setTechs]   = useState([])
@@ -26,7 +28,7 @@ export default function BagStock() {
 
   async function loadAll() {
     const [s, t] = await Promise.all([
-      supabase.from('stock').select('id,name,category,business,qty').order('name'),
+      supabase.from('stock').select('id,name,category,business,qty,branch').eq('branch', branch).order('name'),
       supabase.from('app_users').select('id,name').eq('role','technician').eq('status','active'),
     ])
     setStock(s.data||[])
@@ -38,7 +40,7 @@ export default function BagStock() {
   async function loadBag(tid) {
     const id = tid || selTech
     if (!id) return
-    const { data } = await supabase.from('bag_stock').select('*').eq('technician_id', id).order('dispatched_at',{ascending:false})
+    const { data } = await supabase.from('bag_stock').select('*').eq('technician_id', id).eq('branch', branch).order('dispatched_at',{ascending:false})
     setBags(data||[])
   }
 
@@ -55,10 +57,11 @@ export default function BagStock() {
       technician_id, technician_name: t?.name||'',
       stock_id, stock_name: s.name, category: s.category, business: s.business,
       qty_dispatched: Number(qty), remaining_qty: Number(qty),
-      dispatched_by: user.name, dispatched_at: new Date().toISOString()
+      dispatched_by: user.name, dispatched_at: new Date().toISOString(),
+      branch: branch || 'branch_1'
     })
-    await supabase.from('stock_movements').insert({ stock_id, stock_name: s.name, business: s.business, type:'dispatch', qty_change: -Number(qty), qty_before: s.qty, qty_after: s.qty-Number(qty), by_name: user.name, by_role: user.role, note: `Dispatched to ${t?.name}` })
-    await logAction(user, 'bagstock', `Dispatched ${qty}x ${s.name} to ${t?.name||'technician'}`)
+    await supabase.from('stock_movements').insert({ stock_id, stock_name: s.name, business: s.business, type:'dispatch', qty_change: -Number(qty), qty_before: s.qty, qty_after: s.qty-Number(qty), by_name: user.name, by_role: user.role, note: `Dispatched to ${t?.name}`, branch: branch || 'branch_1' })
+    await logAction(user, 'bagstock', `Dispatched ${qty}x ${s.name} to ${t?.name||'technician'} [${branch.toUpperCase()}]`)
     setDispatch(false); setDForm({technician_id:'',stock_id:'',qty:1}); loadBag(); loadAll()
   }
 

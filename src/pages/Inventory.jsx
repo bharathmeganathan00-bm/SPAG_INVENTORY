@@ -20,6 +20,7 @@ export default function Inventory() {
   const isMgr   = user.role === 'manager'
   const isAdmin = user.role === 'admin'
   const [form, setForm] = useState({ name:'', category:'', qty:0, min_qty:5, landing_price:0, purchase_price:0, selling_price:0, notes:'' })
+  const [customCategory, setCustomCategory] = useState('')
   const [rcvQty, setRcvQty] = useState(1)
   const [rcvNote, setRcvNote] = useState('')
   const [useQty, setUseQty] = useState(1)
@@ -28,7 +29,7 @@ export default function Inventory() {
   useEffect(() => { load() }, [business])
 
   async function load() {
-    const { data } = await supabase.from('stock').select('*').eq('business', business).order('selling_price', { ascending: false })
+    const { data } = await supabase.from('stock').select('*').eq('business', business).eq('branch', 'branch_1').order('selling_price', { ascending: false })
     if (data) {
       data.sort((a, b) => b.qty - a.qty)
     }
@@ -61,9 +62,10 @@ export default function Inventory() {
   }
 
   async function addItem() {
-    await supabase.from('stock').insert({ ...form, business, last_updated_by: user.name, last_updated_at: new Date().toISOString() })
-    await logAction(user, 'stock', `New item added [${business.toUpperCase()}]: ${form.name}`)
-    setAddModal(false); setForm({ name:'', category:'', qty:0, min_qty:5, landing_price:0, purchase_price:0, selling_price:0, notes:'' }); load()
+    const finalCategory = form.category === 'Other' ? customCategory : form.category
+    await supabase.from('stock').insert({ ...form, category: finalCategory, business, branch: 'branch_1', last_updated_by: user.name, last_updated_at: new Date().toISOString() })
+    await logAction(user, 'stock', `New item added [${business.toUpperCase()}] [BRANCH 1]: ${form.name}`)
+    setAddModal(false); setForm({ name:'', category:'', qty:0, min_qty:5, landing_price:0, purchase_price:0, selling_price:0, notes:'' }); setCustomCategory(''); load()
   }
 
   async function deleteItem(id, name) {
@@ -78,8 +80,8 @@ export default function Inventory() {
     const item = items.find(x=>x.id===receiveModal.id)
     const before = item.qty, after = before + Number(rcvQty)
     await supabase.from('stock').update({ qty: after, last_updated_by: user.name, last_updated_at: new Date().toISOString() }).eq('id', receiveModal.id)
-    await supabase.from('stock_movements').insert({ stock_id: receiveModal.id, stock_name: item.name, business, type:'receive', qty_change: Number(rcvQty), qty_before: before, qty_after: after, selling_price: item.selling_price, note: rcvNote, by_name: user.name, by_role: user.role })
-    await logAction(user, 'stock', `Received +${rcvQty} units of ${item.name} [${business.toUpperCase()}]${rcvNote ? ' — '+rcvNote : ''}`)
+    await supabase.from('stock_movements').insert({ stock_id: receiveModal.id, stock_name: item.name, business, branch: 'branch_1', type:'receive', qty_change: Number(rcvQty), qty_before: before, qty_after: after, selling_price: item.selling_price, note: rcvNote, by_name: user.name, by_role: user.role })
+    await logAction(user, 'stock', `Received +${rcvQty} units of ${item.name} [${business.toUpperCase()}] [BRANCH 1]${rcvNote ? ' — '+rcvNote : ''}`)
     setReceive(null); setRcvQty(1); setRcvNote(''); load()
   }
 
@@ -89,13 +91,13 @@ export default function Inventory() {
     if (item.qty < Number(useQty)) { alert('Not enough stock'); return }
     const before = item.qty, after = before - Number(useQty)
     await supabase.from('stock').update({ qty: after, last_updated_by: user.name, last_updated_at: new Date().toISOString() }).eq('id', useModal.id)
-    await supabase.from('stock_movements').insert({ stock_id: useModal.id, stock_name: item.name, business, type:'use', qty_change: -Number(useQty), qty_before: before, qty_after: after, selling_price: item.selling_price, note: useNote, by_name: user.name, by_role: user.role })
-    await logAction(user, 'stock', `Used ${useQty} units of ${item.name} [${business.toUpperCase()}]${useNote ? ' — '+useNote : ''}`)
+    await supabase.from('stock_movements').insert({ stock_id: useModal.id, stock_name: item.name, business, branch: 'branch_1', type:'use', qty_change: -Number(useQty), qty_before: before, qty_after: after, selling_price: item.selling_price, note: useNote, by_name: user.name, by_role: user.role })
+    await logAction(user, 'stock', `Used ${useQty} units of ${item.name} [${business.toUpperCase()}] [BRANCH 1]${useNote ? ' — '+useNote : ''}`)
     setUseModal(null); setUseQty(1); setUseNote(''); load()
   }
 
   const isB2C = business === 'b2c'
-  const componentCategories = ['Cabinet', 'Membrane', 'Pump', 'Pre Carbon', 'Sediment', 'Post Carbon', 'Other']
+  const componentCategories = ['Cabinet', 'Filter', 'Pump & Electrical', 'Fittings & Accessories', 'Other']
 
   function EditableCell({ item, field, type='text', canEdit }) {
     const isEditing = editingCell?.id===item.id && editingCell?.field===field
@@ -159,9 +161,10 @@ export default function Inventory() {
 
   return (
     <div>
-      {/* B2C / B2B switcher */}
+      {/* B2C / B2B switcher + Branch info */}
       <div className="flex items-center gap-3 mb-4">
         <h1 className="page-title mb-0">Inventory</h1>
+        <span className="text-sm font-medium text-gray-600 bg-green-50 px-3 py-1 rounded-lg">🏢 Branch 1</span>
         <div className="flex rounded-lg overflow-hidden border border-gray-200 text-xs ml-2">
           <button onClick={()=>setBusiness('b2c')}
             className={`px-4 py-1.5 font-medium transition-colors ${isB2C?'bg-blue-500 text-white':'bg-white text-gray-500 hover:bg-gray-50'}`}>
@@ -204,7 +207,7 @@ export default function Inventory() {
         </select>
         <div className="ml-auto flex gap-2">
           {isMgr && <button className="btn-primary btn-sm rounded-lg" onClick={()=>setAddModal(true)}>+ Add item</button>}
-          <span className="text-xs text-gray-400 self-center">Click any cell to edit</span>
+          <span className="text-xs text-gray-400 self-center">{isMgr ? 'Click any cell to edit (Manager only)' : 'View only'}</span>
         </div>
       </div>
 
@@ -243,10 +246,10 @@ export default function Inventory() {
                       <EditableCell item={s} field="category" canEdit={isMgr}/>
                     </td>
                     <td className="td text-center font-medium">
-                      <EditableCell item={s} field="qty" type="number" canEdit={isMgr||isAdmin}/>
+                      <EditableCell item={s} field="qty" type="number" canEdit={isMgr}/>
                     </td>
                     <td className="td text-center">
-                      <EditableCell item={s} field="min_qty" type="number" canEdit={isMgr||isAdmin}/>
+                      <EditableCell item={s} field="min_qty" type="number" canEdit={isMgr}/>
                     </td>
                     {/* LP PP SP — manager only, completely not rendered otherwise */}
                     {isMgr && (
@@ -271,7 +274,7 @@ export default function Inventory() {
                       </div>
                     </td>
                     <td className="td min-w-[120px]">
-                      <EditableCell item={s} field="notes" canEdit={isMgr||isAdmin}/>
+                      <EditableCell item={s} field="notes" canEdit={isMgr}/>
                     </td>
                     <td className="td text-gray-400 whitespace-nowrap">
                       <div>{s.last_updated_by||'—'}</div>
@@ -279,8 +282,8 @@ export default function Inventory() {
                     </td>
                     <td className="td whitespace-nowrap">
                       <div className="flex gap-1">
-                        <button className="btn btn-sm" onClick={()=>setReceive({id:s.id,name:s.name})}>+Recv</button>
-                        <button className="btn btn-sm" onClick={()=>setUseModal({id:s.id,name:s.name})} disabled={s.qty===0}>Use</button>
+                        {isMgr && <button className="btn btn-sm" onClick={()=>setReceive({id:s.id,name:s.name})}>+Recv</button>}
+                        {isMgr && <button className="btn btn-sm" onClick={()=>setUseModal({id:s.id,name:s.name})} disabled={s.qty===0}>Use</button>}
                         {isMgr && <button className="btn btn-sm text-red-500 border-red-200" onClick={()=>deleteItem(s.id,s.name)}>Del</button>}
                       </div>
                     </td>
@@ -295,7 +298,7 @@ export default function Inventory() {
 
       {/* Add item modal — manager only */}
       {addModal && isMgr && (
-        <Modal title={`Add new ${business.toUpperCase()} item`} onClose={()=>setAddModal(false)} size="lg">
+        <Modal title={`Add new ${business.toUpperCase()} item`} onClose={()=>{setAddModal(false); setForm({ name:'', category:'', qty:0, min_qty:5, landing_price:0, purchase_price:0, selling_price:0, notes:'' }); setCustomCategory('')}} size="lg">
           <div className="grid grid-cols-2 gap-3">
             <div className="col-span-2"><label className="label">Item name</label><input className="input" value={form.name} onChange={e=>setForm(f=>({...f,name:e.target.value}))}/></div>
             <div><label className="label">Category</label>
@@ -305,7 +308,7 @@ export default function Inventory() {
               </select>
             </div>
             {form.category === 'Other' && (
-              <div><label className="label">Custom category name</label><input className="input" placeholder="Enter custom category" value={form.category} onChange={e=>setForm(f=>({...f,category:e.target.value}))}/></div>
+              <div><label className="label">Custom category name</label><input className="input" placeholder="Enter custom category" value={customCategory} onChange={e=>setCustomCategory(e.target.value)}/></div>
             )}
             <div><label className="label">Initial qty</label><input type="number" className="input" value={form.qty} onChange={e=>setForm(f=>({...f,qty:e.target.value}))}/></div>
             <div><label className="label">Min qty</label><input type="number" className="input" value={form.min_qty} onChange={e=>setForm(f=>({...f,min_qty:e.target.value}))}/></div>

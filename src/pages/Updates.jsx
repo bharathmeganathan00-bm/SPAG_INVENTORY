@@ -50,7 +50,7 @@ export default function Updates() {
   const byCategory = {}
   filtered.forEach(l=>{ if(!byCategory[l.category])byCategory[l.category]=[]; byCategory[l.category].push(l) })
 
-  const CAT_ICONS = { stock:'📦', bagstock:'🎒', job:'🔧', zone:'📍', settings:'⚙️', customer:'👤', payment:'💳' }
+  const CAT_ICONS = { stock:'📦', bagstock:'🎒', job:'🔧', zone:'📍', settings:'⚙️', customer:'👤', payment:'💳', leave:'📋', attendance:'📍' }
 
   return (
     <div>

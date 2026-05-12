@@ -8,6 +8,7 @@ import spagImage from '../images/spag-image.png'
 const NAV = [
   { to:'/',            label:'Dashboard',    icon:'▦', roles:['admin','manager','technician'] },
   { to:'/attendance',  label:'📍 Mark Attendance',icon:'✓', roles:['admin','manager','technician'] },
+  { to:'/leave-permission', label:'📋 Leave & Permission', icon:'📅', roles:['admin','manager','technician'] },
   { to:'/inventory',   label:'Inventory',    icon:'◈', roles:['admin','manager'] },
   { to:'/zones',       label:'Zones',        icon:'◎', roles:['admin','manager'] },
   { to:'/jobs',        label:'Jobs',         icon:'✎', roles:['admin','manager','technician'] },

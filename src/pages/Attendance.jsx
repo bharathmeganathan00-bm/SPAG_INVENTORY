@@ -1,6 +1,7 @@
 // Attendance marking page - For QR-based check-in (Role-Based with Scanner)
 import React, { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../context/AuthContext.jsx';
+import { supabase } from '../lib/supabase'
 import Toast from '../components/Toast.jsx';
 import jsQR from 'jsqr';
 import {
@@ -24,12 +25,16 @@ const Attendance = () => {
   const [alreadyMarked, setAlreadyMarked] = useState(false);
   const [scanMode, setScanMode] = useState(false);
   const [scanning, setScanning] = useState(false);
+  const [checkInTime, setCheckInTime] = useState(null);
+  const [canCheckOut, setCanCheckOut] = useState(false);
+  const [checkOutMode, setCheckOutMode] = useState(null); // 'normal', 'permission', 'leave'
 
   // Fetch today's attendance and check if user already marked on component mount
   useEffect(() => {
     if (user) {
       checkUserAttendanceStatus();
       fetchTodayAttendance();
+      checkCheckOutEligibility();
     }
   }, [user]);
 
@@ -81,6 +86,33 @@ const Attendance = () => {
       setAlreadyMarked(isMarked);
     } catch (error) {
       console.error('Error checking attendance status:', error);
+    }
+  };
+
+  const checkCheckOutEligibility = async () => {
+    try {
+      // Check if user has checked in today and 9+ hours have passed
+      const today = getTodayDate();
+      const { data } = await supabase
+        .from('checkout_logs')
+        .select('*')
+        .eq('technician_id', user.id)
+        .gte('check_in_time', today + 'T00:00:00')
+        .lt('check_in_time', today + 'T23:59:59')
+        .order('check_in_time', { ascending: false })
+        .limit(1);
+      
+      if (data && data.length > 0 && !data[0].check_out_time) {
+        setCheckInTime(new Date(data[0].check_in_time));
+        
+        // Calculate hours worked
+        const hoursWorked = (new Date() - new Date(data[0].check_in_time)) / (1000 * 60 * 60);
+        if (hoursWorked >= 9) {
+          setCanCheckOut(true);
+        }
+      }
+    } catch (error) {
+      console.error('Error checking checkout eligibility:', error);
     }
   };
 
@@ -160,13 +192,31 @@ const Attendance = () => {
     try {
       await markAttendance(employeeName, employeeId);
       
-      // Show success message
+      // Also create checkout_logs entry for check_in_time
+      const { error: checkoutError } = await supabase.from('checkout_logs').insert({
+        technician_id: employeeId,
+        technician_name: employeeName,
+        check_in_time: new Date().toISOString(),
+        checkout_type: 'normal'
+      });
+
+      if (checkoutError) console.error('Checkout log error:', checkoutError);
+            // Log to update_log
+      await supabase.from('update_log').insert({
+        category: 'attendance',
+        description: `${user.name || user.email} checked in (Mark Attendance)`,
+        by_id: employeeId,
+        by_name: user.name || user.email,
+        by_role: user.role,
+        logged_at: new Date().toISOString()
+      })
+            // Show success message
       setSuccessMessage(true);
       setAlreadyMarked(true);
       
       // Show success toast
       setToast({
-        message: '✅ Attendance marked successfully! Have a great day!',
+        message: '✅ Check-in successful! Have a great day!',
         type: 'success',
       });
 
@@ -188,6 +238,60 @@ const Attendance = () => {
           type: 'error',
         });
       }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleCheckOut = async (type = 'normal') => {
+    if (!checkInTime) {
+      setToast({ message: 'No check-in found for today', type: 'error' });
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const employeeId = user.id;
+      const checkOutTime = new Date();
+      const totalHours = (checkOutTime - checkInTime) / (1000 * 60 * 60);
+
+      const { error } = await supabase.from('checkout_logs').insert({
+        technician_id: employeeId,
+        technician_name: user.user_metadata?.full_name || user.email,
+        check_in_time: checkInTime.toISOString(),
+        check_out_time: checkOutTime.toISOString(),
+        total_hours: parseFloat(totalHours.toFixed(2)),
+        checkout_type: type
+      });
+
+      if (error) throw error;
+
+      // Log to update_log
+      const checkoutTypeLabel = type === 'normal' ? 'Normal Checkout' : type === 'permission' ? 'Permission Checkout' : 'Leave Checkout';
+      await supabase.from('update_log').insert({
+        category: 'attendance',
+        description: `${user.name || user.email} checked out (${checkoutTypeLabel}) - ${totalHours.toFixed(2)} hours`,
+        by_id: employeeId,
+        by_name: user.name || user.email,
+        by_role: user.role,
+        logged_at: new Date().toISOString()
+      })
+
+      setToast({
+        message: `✓ Check-out successful! Total hours: ${totalHours.toFixed(2)}`,
+        type: 'success',
+      });
+
+      setCanCheckOut(false);
+      setCheckOutMode(null);
+      setCheckInTime(null);
+      setAlreadyMarked(false);
+      await checkCheckOutEligibility();
+    } catch (error) {
+      setToast({
+        message: error.message || 'Error marking checkout',
+        type: 'error',
+      });
     } finally {
       setLoading(false);
     }
@@ -271,9 +375,34 @@ const Attendance = () => {
               ) : alreadyMarked ? (
                 <div className="text-center py-8">
                   <div className="text-6xl mb-4">✓</div>
-                  <p className="text-xl font-bold text-green-600 mb-2">Already Marked Today</p>
-                  <p className="text-gray-600">Your attendance for today has been recorded.</p>
-                  <p className="text-gray-500 text-sm mt-4">Come back tomorrow to mark again.</p>
+                  <p className="text-xl font-bold text-green-600 mb-2">Checked In Today</p>
+                  <p className="text-gray-600">Your attendance has been recorded.</p>
+                  {canCheckOut && (
+                    <div className="mt-6 space-y-3">
+                      <p className="text-amber-600 font-semibold">✓ You can now check out (9+ hours worked)</p>
+                      <button
+                        onClick={() => setCheckOutMode('normal')}
+                        className="w-full py-3 rounded-lg font-bold text-white bg-emerald-600 hover:bg-emerald-700"
+                      >
+                        📤 Check Out (Normal)
+                      </button>
+                      <button
+                        onClick={() => setCheckOutMode('permission')}
+                        className="w-full py-3 rounded-lg font-bold text-white bg-orange-600 hover:bg-orange-700"
+                      >
+                        ⏱️ Check Out (Permission)
+                      </button>
+                      <button
+                        onClick={() => setCheckOutMode('leave')}
+                        className="w-full py-3 rounded-lg font-bold text-white bg-purple-600 hover:bg-purple-700"
+                      >
+                        📅 Check Out (Leave)
+                      </button>
+                    </div>
+                  )}
+                  {!canCheckOut && (
+                    <p className="text-gray-500 text-sm mt-4">You'll be able to check out after 9 hours of work.</p>
+                  )}
                 </div>
               ) : (
                 <div>
@@ -376,6 +505,52 @@ const Attendance = () => {
           </div>
         </div>
       </div>
+
+      {/* Checkout Modal */}
+      {checkOutMode && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+          <div className="bg-white rounded-2xl shadow-lg p-8 max-w-md w-full mx-4">
+            <h2 className="text-2xl font-bold text-gray-800 mb-6">Confirm Check Out</h2>
+            
+            <div className="space-y-4">
+              {checkOutMode === 'permission' && (
+                <div className="bg-orange-50 border border-orange-200 rounded-lg p-3">
+                  <p className="text-sm text-orange-700">
+                    <strong>Note:</strong> Selecting "Permission" will require manager approval for the time taken off.
+                  </p>
+                </div>
+              )}
+              {checkOutMode === 'leave' && (
+                <div className="bg-purple-50 border border-purple-200 rounded-lg p-3">
+                  <p className="text-sm text-purple-700">
+                    <strong>Note:</strong> Selecting "Leave" means you're taking the day off. This requires approval.
+                  </p>
+                </div>
+              )}
+              
+              <p className="text-gray-600 text-center">
+                Proceed with <strong>{checkOutMode}</strong> checkout?
+              </p>
+            </div>
+
+            <div className="flex gap-3 mt-6">
+              <button
+                onClick={() => setCheckOutMode(null)}
+                className="flex-1 py-2 rounded-lg border border-gray-300 font-bold text-gray-700 hover:bg-gray-50"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => handleCheckOut(checkOutMode)}
+                disabled={loading}
+                className="flex-1 py-2 rounded-lg font-bold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50"
+              >
+                {loading ? 'Processing...' : 'Confirm'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Toast Notification */}
       {toast && (
