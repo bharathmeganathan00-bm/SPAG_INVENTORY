@@ -7,7 +7,7 @@ import Modal, { ModalFooter } from '../components/Modal'
 
 export default function Inventory() {
   const { user }          = useAuth()
-  const { business, setBusiness } = useBusiness()
+  const { business, setBusiness, inventoryLocation, setInventoryLocation } = useBusiness()
   const [items, setItems] = useState([])
   const [search, setSearch]   = useState('')
   const [catFilter, setCatFilter] = useState('all')
@@ -26,10 +26,10 @@ export default function Inventory() {
   const [useQty, setUseQty] = useState(1)
   const [useNote, setUseNote] = useState('')
 
-  useEffect(() => { load() }, [business])
+  useEffect(() => { load() }, [business, inventoryLocation])
 
   async function load() {
-    const { data } = await supabase.from('stock').select('*').eq('business', business).eq('branch', 'branch_1').order('selling_price', { ascending: false })
+    const { data } = await supabase.from('stock').select('*').eq('business', business).eq('branch', inventoryLocation).order('selling_price', { ascending: false })
     if (data) {
       data.sort((a, b) => b.qty - a.qty)
     }
@@ -63,8 +63,9 @@ export default function Inventory() {
 
   async function addItem() {
     const finalCategory = form.category === 'Other' ? customCategory : form.category
-    await supabase.from('stock').insert({ ...form, category: finalCategory, business, branch: 'branch_1', last_updated_by: user.name, last_updated_at: new Date().toISOString() })
-    await logAction(user, 'stock', `New item added [${business.toUpperCase()}] [BRANCH 1]: ${form.name}`)
+    const locationLabel = inventoryLocation === 'head_office' ? 'HEAD OFFICE' : 'BRANCH 1'
+    await supabase.from('stock').insert({ ...form, category: finalCategory, business, branch: inventoryLocation, last_updated_by: user.name, last_updated_at: new Date().toISOString() })
+    await logAction(user, 'stock', `New item added [${business.toUpperCase()}] [${locationLabel}]: ${form.name}`)
     setAddModal(false); setForm({ name:'', category:'', qty:0, min_qty:5, landing_price:0, purchase_price:0, selling_price:0, notes:'' }); setCustomCategory(''); load()
   }
 
@@ -79,9 +80,10 @@ export default function Inventory() {
     if (!receiveModal) return
     const item = items.find(x=>x.id===receiveModal.id)
     const before = item.qty, after = before + Number(rcvQty)
+    const locationLabel = inventoryLocation === 'head_office' ? 'HEAD OFFICE' : 'BRANCH 1'
     await supabase.from('stock').update({ qty: after, last_updated_by: user.name, last_updated_at: new Date().toISOString() }).eq('id', receiveModal.id)
-    await supabase.from('stock_movements').insert({ stock_id: receiveModal.id, stock_name: item.name, business, branch: 'branch_1', type:'receive', qty_change: Number(rcvQty), qty_before: before, qty_after: after, selling_price: item.selling_price, note: rcvNote, by_name: user.name, by_role: user.role })
-    await logAction(user, 'stock', `Received +${rcvQty} units of ${item.name} [${business.toUpperCase()}] [BRANCH 1]${rcvNote ? ' — '+rcvNote : ''}`)
+    await supabase.from('stock_movements').insert({ stock_id: receiveModal.id, stock_name: item.name, business, branch: inventoryLocation, type:'receive', qty_change: Number(rcvQty), qty_before: before, qty_after: after, selling_price: item.selling_price, note: rcvNote, by_name: user.name, by_role: user.role })
+    await logAction(user, 'stock', `Received +${rcvQty} units of ${item.name} [${business.toUpperCase()}] [${locationLabel}]${rcvNote ? ' — '+rcvNote : ''}`)
     setReceive(null); setRcvQty(1); setRcvNote(''); load()
   }
 
@@ -90,13 +92,15 @@ export default function Inventory() {
     const item = items.find(x=>x.id===useModal.id)
     if (item.qty < Number(useQty)) { alert('Not enough stock'); return }
     const before = item.qty, after = before - Number(useQty)
+    const locationLabel = inventoryLocation === 'head_office' ? 'HEAD OFFICE' : 'BRANCH 1'
     await supabase.from('stock').update({ qty: after, last_updated_by: user.name, last_updated_at: new Date().toISOString() }).eq('id', useModal.id)
-    await supabase.from('stock_movements').insert({ stock_id: useModal.id, stock_name: item.name, business, branch: 'branch_1', type:'use', qty_change: -Number(useQty), qty_before: before, qty_after: after, selling_price: item.selling_price, note: useNote, by_name: user.name, by_role: user.role })
-    await logAction(user, 'stock', `Used ${useQty} units of ${item.name} [${business.toUpperCase()}] [BRANCH 1]${useNote ? ' — '+useNote : ''}`)
+    await supabase.from('stock_movements').insert({ stock_id: useModal.id, stock_name: item.name, business, branch: inventoryLocation, type:'use', qty_change: -Number(useQty), qty_before: before, qty_after: after, selling_price: item.selling_price, note: useNote, by_name: user.name, by_role: user.role })
+    await logAction(user, 'stock', `Used ${useQty} units of ${item.name} [${business.toUpperCase()}] [${locationLabel}]${useNote ? ' — '+useNote : ''}`)
     setUseModal(null); setUseQty(1); setUseNote(''); load()
   }
 
   const isB2C = business === 'b2c'
+  const isHeadOffice = inventoryLocation === 'head_office'
   const componentCategories = ['Cabinet', 'Filter', 'Pump & Electrical', 'Fittings & Accessories', 'Other']
 
   function EditableCell({ item, field, type='text', canEdit }) {
@@ -161,10 +165,19 @@ export default function Inventory() {
 
   return (
     <div>
-      {/* B2C / B2B switcher + Branch info */}
+      {/* Inventory Location + B2C / B2B switcher */}
       <div className="flex items-center gap-3 mb-4">
         <h1 className="page-title mb-0">Inventory</h1>
-        <span className="text-sm font-medium text-gray-600 bg-green-50 px-3 py-1 rounded-lg">🏢 Branch 1</span>
+        <div className="flex rounded-lg overflow-hidden border border-gray-200 text-xs">
+          <button onClick={()=>setInventoryLocation('head_office')}
+            className={`px-4 py-1.5 font-medium transition-colors ${isHeadOffice?'bg-purple-500 text-white':'bg-white text-gray-500 hover:bg-gray-50'}`}>
+            📦 Head Office
+          </button>
+          <button onClick={()=>setInventoryLocation('branch_1')}
+            className={`px-4 py-1.5 font-medium transition-colors ${!isHeadOffice?'bg-green-500 text-white':'bg-white text-gray-500 hover:bg-gray-50'}`}>
+            🏢 Branch 1
+          </button>
+        </div>
         <div className="flex rounded-lg overflow-hidden border border-gray-200 text-xs ml-2">
           <button onClick={()=>setBusiness('b2c')}
             className={`px-4 py-1.5 font-medium transition-colors ${isB2C?'bg-blue-500 text-white':'bg-white text-gray-500 hover:bg-gray-50'}`}>
@@ -374,7 +387,7 @@ export default function Inventory() {
 
       {/* Add item modal — manager only */}
       {addModal && isMgr && (
-        <Modal title={`Add new ${business.toUpperCase()} item`} onClose={()=>{setAddModal(false); setForm({ name:'', category:'', qty:0, min_qty:5, landing_price:0, purchase_price:0, selling_price:0, notes:'' }); setCustomCategory('')}} size="lg">
+        <Modal title={`Add new ${business.toUpperCase()} item [${isHeadOffice ? 'Head Office' : 'Branch 1'}]`} onClose={()=>{setAddModal(false); setForm({ name:'', category:'', qty:0, min_qty:5, landing_price:0, purchase_price:0, selling_price:0, notes:'' }); setCustomCategory('')}} size="lg">
           <div className="grid grid-cols-2 gap-3">
             <div className="col-span-2"><label className="label">Item name</label><input className="input" value={form.name} onChange={e=>setForm(f=>({...f,name:e.target.value}))}/></div>
             <div><label className="label">Category</label>

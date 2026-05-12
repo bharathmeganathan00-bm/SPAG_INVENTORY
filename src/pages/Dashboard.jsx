@@ -8,7 +8,7 @@ import Modal, { ModalFooter } from '../components/Modal'
 
 export default function Dashboard() {
   const { user }           = useAuth()
-  const { business }       = useBusiness()
+  const { business, inventoryLocation } = useBusiness()
   const navigate            = useNavigate()
   const [b2cStats, setB2c] = useState({ total:0, low:0, out:0, value:0 })
   const [b2bStats, setB2b] = useState({ total:0, low:0, out:0, value:0 })
@@ -24,7 +24,7 @@ export default function Dashboard() {
   const isTech = user.role === 'technician'
   const isMgr  = user.role === 'manager'
 
-  useEffect(() => { loadAll() }, [user])
+  useEffect(() => { loadAll() }, [user, inventoryLocation])
 
   async function loadPendingCustomers() {
     // Get all service calls with pending amounts
@@ -96,8 +96,8 @@ export default function Dashboard() {
 
   async function loadAll() {
     const [s2c, s2b, tgts] = await Promise.all([
-      supabase.from('stock').select('qty,min_qty,selling_price').eq('business','b2c'),
-      supabase.from('stock').select('qty,min_qty,selling_price').eq('business','b2b'),
+      supabase.from('stock').select('qty,min_qty,selling_price').eq('business','b2c').eq('branch', inventoryLocation),
+      supabase.from('stock').select('qty,min_qty,selling_price').eq('business','b2b').eq('branch', inventoryLocation),
       supabase.from('app_settings').select('key,value').in('key',['b2c_monthly_target','b2b_monthly_target']),
     ])
     const calc = arr => {
@@ -115,8 +115,8 @@ export default function Dashboard() {
     setTgts({ b2c: tgtMap['b2c_monthly_target']||1500000, b2b: tgtMap['b2b_monthly_target']||3500000 })
 
     // Fetch out of stock items details
-    const { data: outStockB2c } = await supabase.from('stock').select('product_name,qty').eq('business','b2c').eq('qty',0)
-    const { data: outStockB2b } = await supabase.from('stock').select('product_name,qty').eq('business','b2b').eq('qty',0)
+    const { data: outStockB2c } = await supabase.from('stock').select('product_name,qty').eq('business','b2c').eq('branch', inventoryLocation).eq('qty',0)
+    const { data: outStockB2b } = await supabase.from('stock').select('product_name,qty').eq('business','b2b').eq('branch', inventoryLocation).eq('qty',0)
     const allOutStock = [...(outStockB2c || []), ...(outStockB2b || [])].slice(0, 5)
     setOutOfStockItems(allOutStock)
 

@@ -17,7 +17,7 @@ const SOURCE_LABELS = { online:'Online', offline:'Offline' }
 
 export default function Customers() {
   const { user } = useAuth()
-  const { branch } = useBusiness()
+  const { inventoryLocation, setInventoryLocation } = useBusiness()
   const [activeTab, setActiveTab] = useState('b2c')
   const [customers, setCustomers] = useState([])
   const [spareItems, setSpareItems] = useState([])
@@ -39,12 +39,12 @@ export default function Customers() {
   const [selectedCategory, setSelectedCategory] = useState('')
   const [categorySearch, setCategorySearch] = useState('')
   const [selectedSpares, setSelectedSpares] = useState([])
-  const [form, setForm]           = useState({ name:'', mobile:'', address:'', area:'', customer_id:'', business_type:'b2c', source:'offline', since: new Date().toISOString().split('T')[0], mention:'', total_amount:'', initial_amount:'', pending_amount:'', purifier_model_id:'', type:'installation', branch: 'branch_1' })
+  const [form, setForm]           = useState({ name:'', mobile:'', address:'', area:'', customer_id:'', business_type:'b2c', source:'offline', since: new Date().toISOString().split('T')[0], mention:'', total_amount:'', initial_amount:'', pending_amount:'', purifier_model_id:'', type:'installation', branch: inventoryLocation })
   const [filterType, setFilterType] = useState('all')
   const canEdit     = user.role === 'admin' || user.role === 'manager'
   const canSeeNotes = user.role !== 'technician'
 
-  useEffect(() => { load() }, [activeTab])
+  useEffect(() => { load() }, [activeTab, inventoryLocation])
 
   // Reset form business_type when switching tabs
   useEffect(() => {
@@ -54,7 +54,7 @@ export default function Customers() {
   }, [activeTab, addModal])
 
   async function load() {
-    const { data: modelsData } = await supabase.from('stock').select('*').order('category')
+    const { data: modelsData } = await supabase.from('stock').select('*').eq('branch', inventoryLocation).order('category')
     setSpareItems(modelsData || [])
 
     // Fetch all customers with pagination since Supabase limits to 1000 per query
@@ -193,7 +193,7 @@ export default function Customers() {
       setSelectedCategory('')
       setCategorySearch('')
       setSelectedSpares([])
-      setForm({ name:'', mobile:'', address:'', area:'', customer_id:'', business_type:activeTab, source:'offline', since: new Date().toISOString().split('T')[0], mention:'', total_amount:'', initial_amount:'', pending_amount:'', type:'installation', branch: 'branch_1' })
+      setForm({ name:'', mobile:'', address:'', area:'', customer_id:'', business_type:activeTab, source:'offline', since: new Date().toISOString().split('T')[0], mention:'', total_amount:'', initial_amount:'', pending_amount:'', type:'installation', branch: inventoryLocation })
       alert(`Customer "${form.name}" added successfully!`)
       load()
     } catch (err) {
@@ -417,6 +417,16 @@ export default function Customers() {
       <div className="flex items-center justify-between mb-4">
         <div className="flex items-center gap-3">
           <h1 className="page-title mb-0">Customers</h1>
+          <div className="flex rounded-lg overflow-hidden border border-gray-200 text-xs">
+            <button onClick={()=>setInventoryLocation('head_office')}
+              className={`px-4 py-1.5 font-medium transition-colors ${inventoryLocation==='head_office'?'bg-purple-500 text-white':'bg-white text-gray-500 hover:bg-gray-50'}`}>
+              📦 Head Office
+            </button>
+            <button onClick={()=>setInventoryLocation('branch_1')}
+              className={`px-4 py-1.5 font-medium transition-colors ${inventoryLocation!=='head_office'?'bg-green-500 text-white':'bg-white text-gray-500 hover:bg-gray-50'}`}>
+              🏢 Branch 1
+            </button>
+          </div>
           <div className="flex gap-2 bg-gray-100 p-1 rounded-lg">
             <button
               onClick={() => setActiveTab('b2c')}
@@ -442,7 +452,7 @@ export default function Customers() {
         </div>
         <div className="flex gap-2">
           <input className="input w-44" placeholder="Search name / mobile / ID..." value={search} onChange={e=>setSearch(e.target.value)} />
-          {canEdit && <button className="btn-primary btn-sm rounded-lg" onClick={()=>{setFormType('installation'); setForm({ name:'', mobile:'', address:'', area:'', customer_id:'', business_type:activeTab, source:'offline', since: new Date().toISOString().split('T')[0], mention:'', total_amount:'', initial_amount:'', pending_amount:'', purifier_model_id:'', type:'installation' }); setSelectedCategory(''); setCategorySearch(''); setSelectedSpares([]); setAddModal(true)}}>+ Add customer</button>}
+          {canEdit && <button className="btn-primary btn-sm rounded-lg" onClick={()=>{setFormType('installation'); setForm({ name:'', mobile:'', address:'', area:'', customer_id:'', business_type:activeTab, source:'offline', since: new Date().toISOString().split('T')[0], mention:'', total_amount:'', initial_amount:'', pending_amount:'', purifier_model_id:'', type:'installation', branch: inventoryLocation }); setSelectedCategory(''); setCategorySearch(''); setSelectedSpares([]); setAddModal(true)}}>+ Add customer</button>}
         </div>
       </div>
 
@@ -928,13 +938,14 @@ export default function Customers() {
 
             <div>
               <label className="label">🏢 Branch</label>
-              <button onClick={()=>setForm(f=>({...f,branch:'branch_1'}))} className={`w-full px-4 py-3 rounded-lg border-2 font-medium transition-colors text-sm
-                ${form.branch==='branch_1' 
-                  ? 'bg-green-50 border-green-500 text-green-700' 
-                  : 'bg-white border-gray-200 text-gray-600 hover:bg-gray-50'}`}
-              >
-                ✓ Branch 1
-              </button>
+              <div className="flex gap-2">
+                <button onClick={()=>setForm(f=>({...f,branch:'head_office'}))} className={`flex-1 px-4 py-2 rounded-lg border text-sm font-medium ${form.branch==='head_office'?'bg-purple-500 text-white border-purple-500':'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'}`}>
+                  📦 Head Office
+                </button>
+                <button onClick={()=>setForm(f=>({...f,branch:'branch_1'}))} className={`flex-1 px-4 py-2 rounded-lg border text-sm font-medium ${form.branch==='branch_1'?'bg-green-500 text-white border-green-500':'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'}`}>
+                  🏢 Branch 1
+                </button>
+              </div>
             </div>
           </div>
           <ModalFooter>

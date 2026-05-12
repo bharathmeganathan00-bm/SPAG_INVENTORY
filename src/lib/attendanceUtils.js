@@ -162,3 +162,406 @@ export const formatDate = (dateString) => {
 export const getTodayDate = () => {
   return new Date().toISOString().split('T')[0];
 };
+
+// ============================================================
+// QR-BASED TECHNICIAN ATTENDANCE TRACKING FUNCTIONS
+// ============================================================
+
+/**
+ * Start attendance by scanning START QR code
+ * @param {string} technicianId - Technician ID
+ * @param {string} technicianName - Technician name
+ * @param {string} branch - Branch name (optional)
+ * @returns {Promise<object>} - Created attendance record
+ */
+export const startAttendanceQR = async (technicianId, technicianName, branch = 'HEAD_OFFICE') => {
+  try {
+    // Validation: Check if technician already has active session
+    const activeSession = await getActiveTechnicianSession(technicianId);
+    if (activeSession) {
+      throw new Error('Technician already has an active session. Must end previous session first.');
+    }
+
+    const today = getTodayDate();
+    const currentTime = new Date().toISOString();
+
+    // Create new attendance record
+    const { data, error } = await supabase
+      .from('technician_attendance_tracking')
+      .insert([
+        {
+          technician_id: technicianId,
+          technician_name: technicianName,
+          branch: branch,
+          attendance_date: today,
+          start_time: currentTime,
+          start_qr_scanned_at: currentTime,
+          status: 'Working',
+        },
+      ])
+      .select();
+
+    if (error) throw error;
+    
+    console.log(`✅ Attendance started for ${technicianName} at ${formatTime(currentTime)}`);
+    return data[0];
+  } catch (error) {
+    console.error('Error starting attendance:', error);
+    throw error;
+  }
+};
+
+/**
+ * End attendance by scanning END QR code
+ * @param {string} technicianId - Technician ID
+ * @returns {Promise<object>} - Updated attendance record with duration
+ */
+export const endAttendanceQR = async (technicianId) => {
+  try {
+    // Get active session
+    const activeSession = await getActiveTechnicianSession(technicianId);
+    if (!activeSession) {
+      throw new Error('No active session found. Must scan START QR first.');
+    }
+
+    const currentTime = new Date().toISOString();
+
+    // Update the attendance record
+    const { data, error } = await supabase
+      .from('technician_attendance_tracking')
+      .update({
+        end_time: currentTime,
+        end_qr_scanned_at: currentTime,
+        status: 'Completed',
+      })
+      .eq('id', activeSession.id)
+      .select();
+
+    if (error) throw error;
+
+    console.log(`✅ Attendance ended for ${activeSession.technician_name}`);
+    return data[0];
+  } catch (error) {
+    console.error('Error ending attendance:', error);
+    throw error;
+  }
+};
+
+/**
+ * Get active session for a technician
+ * @param {string} technicianId - Technician ID
+ * @returns {Promise<object|null>} - Active session or null
+ */
+export const getActiveTechnicianSession = async (technicianId) => {
+  try {
+    const today = getTodayDate();
+
+    const { data, error } = await supabase
+      .from('technician_attendance_tracking')
+      .select('*')
+      .eq('technician_id', technicianId)
+      .eq('attendance_date', today)
+      .eq('status', 'Working')
+      .single();
+
+    if (error && error.code !== 'PGRST116') {
+      // PGRST116 is "no rows found" error
+      throw error;
+    }
+
+    return data || null;
+  } catch (error) {
+    console.error('Error getting active session:', error);
+    return null;
+  }
+};
+
+/**
+ * Get today's attendance for a technician
+ * @param {string} technicianId - Technician ID
+ * @returns {Promise<array>} - Array of attendance records
+ */
+export const getTodayTechnicianAttendance = async (technicianId) => {
+  try {
+    const today = getTodayDate();
+
+    const { data, error } = await supabase
+      .from('technician_attendance_tracking')
+      .select('*')
+      .eq('technician_id', technicianId)
+      .eq('attendance_date', today)
+      .order('start_time', { ascending: false });
+
+    if (error) throw error;
+    return data || [];
+  } catch (error) {
+    console.error('Error fetching today technician attendance:', error);
+    return [];
+  }
+};
+
+/**
+ * Get all active technicians (currently working)
+ * @returns {Promise<array>} - Array of active technicians
+ */
+export const getActiveTechnicians = async () => {
+  try {
+    const { data, error } = await supabase
+      .from('v_active_technicians_today')
+      .select('*')
+      .order('start_time', { ascending: false });
+
+    if (error) throw error;
+    return data || [];
+  } catch (error) {
+    console.error('Error fetching active technicians:', error);
+    return [];
+  }
+};
+
+/**
+ * Get completed attendance for today
+ * @returns {Promise<array>} - Array of completed attendance records
+ */
+export const getCompletedAttendanceToday = async () => {
+  try {
+    const { data, error } = await supabase
+      .from('v_completed_attendance_today')
+      .select('*')
+      .order('end_time', { ascending: false });
+
+    if (error) throw error;
+    return data || [];
+  } catch (error) {
+    console.error('Error fetching completed attendance:', error);
+    return [];
+  }
+};
+
+/**
+ * Get attendance by date range for technician
+ * @param {string} technicianId - Technician ID
+ * @param {string} startDate - Start date (YYYY-MM-DD)
+ * @param {string} endDate - End date (YYYY-MM-DD)
+ * @returns {Promise<array>} - Array of attendance records
+ */
+export const getTechnicianAttendanceByDateRange = async (technicianId, startDate, endDate) => {
+  try {
+    const { data, error } = await supabase
+      .from('technician_attendance_tracking')
+      .select('*')
+      .eq('technician_id', technicianId)
+      .gte('attendance_date', startDate)
+      .lte('attendance_date', endDate)
+      .order('attendance_date', { ascending: false })
+      .order('start_time', { ascending: false });
+
+    if (error) throw error;
+    return data || [];
+  } catch (error) {
+    console.error('Error fetching technician attendance by date range:', error);
+    return [];
+  }
+};
+
+/**
+ * Get all attendance records by date
+ * @param {string} date - Date (YYYY-MM-DD)
+ * @returns {Promise<array>} - Array of attendance records
+ */
+export const getAttendanceByDate = async (date) => {
+  try {
+    const { data, error } = await supabase
+      .from('technician_attendance_tracking')
+      .select('*')
+      .eq('attendance_date', date)
+      .order('start_time', { ascending: false });
+
+    if (error) throw error;
+    return data || [];
+  } catch (error) {
+    console.error('Error fetching attendance by date:', error);
+    return [];
+  }
+};
+
+/**
+ * Get attendance summary for today
+ * @returns {Promise<object>} - Attendance summary
+ */
+export const getAttendanceSummaryToday = async () => {
+  try {
+    const today = getTodayDate();
+
+    const { data, error } = await supabase
+      .from('v_daily_attendance_summary')
+      .select('*')
+      .eq('attendance_date', today)
+      .single();
+
+    if (error && error.code !== 'PGRST116') {
+      throw error;
+    }
+
+    return data || {
+      attendance_date: today,
+      total_technicians: 0,
+      currently_working: 0,
+      completed: 0,
+      avg_hours_worked: 0,
+      total_hours_worked: 0,
+      days_tracked: 0,
+    };
+  } catch (error) {
+    console.error('Error fetching attendance summary:', error);
+    return null;
+  }
+};
+
+/**
+ * Format duration from minutes to readable format (e.g., 9h 30m)
+ * @param {number} minutes - Total minutes
+ * @returns {string} - Formatted duration
+ */
+export const formatDuration = (minutes) => {
+  if (!minutes || minutes < 0) return '0m';
+
+  const hours = Math.floor(minutes / 60);
+  const mins = minutes % 60;
+
+  if (hours === 0) return `${mins}m`;
+  if (mins === 0) return `${hours}h`;
+  return `${hours}h ${mins}m`;
+};
+
+/**
+ * Calculate elapsed time from start time
+ * @param {string} startTime - ISO timestamp
+ * @returns {object} - Object with hours, minutes, and formatted string
+ */
+export const calculateElapsedTime = (startTime) => {
+  const now = new Date();
+  const start = new Date(startTime);
+  const diffMs = now - start;
+  const diffMins = Math.floor(diffMs / 60000);
+
+  const hours = Math.floor(diffMins / 60);
+  const minutes = diffMins % 60;
+
+  return {
+    hours,
+    minutes,
+    totalMinutes: diffMins,
+    formatted: formatDuration(diffMins),
+  };
+};
+
+/**
+ * Get QR scan history
+ * @param {string} attendanceId - Attendance record ID
+ * @returns {Promise<array>} - Array of QR scan records
+ */
+export const getQRScanHistory = async (attendanceId) => {
+  try {
+    const { data, error } = await supabase
+      .from('qr_scan_history')
+      .select('*')
+      .eq('attendance_id', attendanceId)
+      .order('scanned_at', { ascending: true });
+
+    if (error) throw error;
+    return data || [];
+  } catch (error) {
+    console.error('Error fetching QR scan history:', error);
+    return [];
+  }
+};
+
+/**
+ * Check security rules before allowing QR scan
+ * @param {string} technicianId - Technician ID
+ * @param {string} qrType - 'START' or 'END'
+ * @returns {Promise<object>} - Security check result
+ */
+export const checkQRSecurityRules = async (technicianId, qrType) => {
+  try {
+    const today = getTodayDate();
+
+    // Get today's sessions for this technician
+    const { data: sessions, error } = await supabase
+      .from('technician_attendance_tracking')
+      .select('*')
+      .eq('technician_id', technicianId)
+      .eq('attendance_date', today);
+
+    if (error) throw error;
+
+    // Check for START QR
+    if (qrType === 'START') {
+      // Rule 1: Prevent duplicate START on same day
+      const existingStart = sessions?.some(s => s.start_time);
+      if (existingStart) {
+        return {
+          allowed: false,
+          reason: 'Attendance already started today. Must end previous session first.',
+        };
+      }
+
+      return { allowed: true, reason: 'Can start attendance' };
+    }
+
+    // Check for END QR
+    if (qrType === 'END') {
+      // Rule 1: Technician must have scanned START QR first
+      const activeSession = sessions?.find(s => s.status === 'Working');
+      if (!activeSession) {
+        return {
+          allowed: false,
+          reason: 'No active session found. Must scan START QR first.',
+        };
+      }
+
+      return { allowed: true, reason: 'Can end attendance' };
+    }
+
+    return { allowed: false, reason: 'Invalid QR code type' };
+  } catch (error) {
+    console.error('Error checking security rules:', error);
+    return { allowed: false, reason: 'Error validating QR code' };
+  }
+};
+
+/**
+ * Get technician stats for a date range
+ * @param {string} technicianId - Technician ID
+ * @param {string} startDate - Start date (YYYY-MM-DD)
+ * @param {string} endDate - End date (YYYY-MM-DD)
+ * @returns {Promise<object>} - Technician statistics
+ */
+export const getTechnicianStats = async (technicianId, startDate, endDate) => {
+  try {
+    const { data, error } = await supabase
+      .from('technician_attendance_tracking')
+      .select('*')
+      .eq('technician_id', technicianId)
+      .eq('status', 'Completed')
+      .gte('attendance_date', startDate)
+      .lte('attendance_date', endDate);
+
+    if (error) throw error;
+
+    const totalDays = data?.length || 0;
+    const totalHours = data?.reduce((sum, record) => sum + (record.total_hours || 0), 0) || 0;
+    const avgHours = totalDays > 0 ? (totalHours / totalDays).toFixed(2) : 0;
+
+    return {
+      totalDays,
+      totalHours: totalHours.toFixed(2),
+      avgHours,
+      records: data || [],
+    };
+  } catch (error) {
+    console.error('Error fetching technician stats:', error);
+    return { totalDays: 0, totalHours: 0, avgHours: 0, records: [] };
+  }
+};

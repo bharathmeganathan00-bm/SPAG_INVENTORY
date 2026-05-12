@@ -8,7 +8,7 @@ import Modal, { ModalFooter } from '../components/Modal'
 
 export default function OnlineOrders() {
   const { user } = useAuth()
-  const { business } = useBusiness()
+  const { business, inventoryLocation } = useBusiness()
   const [orders, setOrders] = useState([])
   const [stocks, setStocks] = useState([])
   const [addModal, setAddModal] = useState(false)
@@ -23,7 +23,7 @@ export default function OnlineOrders() {
   const canEdit = user.role === 'admin' || user.role === 'manager'
   const today = format(new Date(), 'yyyy-MM-dd')
 
-  useEffect(() => { load() }, [business])
+  useEffect(() => { load() }, [business, inventoryLocation])
 
   async function loadHistory() {
     let start, end
@@ -55,7 +55,7 @@ export default function OnlineOrders() {
   async function load() {
     const [ordersRes, stocksRes] = await Promise.all([
       supabase.from('online_orders').select('*').eq('business', business).order('created_at', { ascending: false }),
-      supabase.from('stock').select('*').eq('business', business).order('name'),
+      supabase.from('stock').select('*').eq('business', business).eq('branch', inventoryLocation).order('name'),
     ])
     setOrders(ordersRes.data || [])
     setStocks(stocksRes.data || [])
@@ -93,6 +93,7 @@ export default function OnlineOrders() {
         stock_id: form.stock_id,
         stock_name: stock.name,
         business: business,
+        branch: inventoryLocation,
         type: 'dispatch',
         qty_change: -Number(form.quantity_ordered),
         qty_before: stock.qty,
