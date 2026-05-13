@@ -5,6 +5,7 @@ import { format, startOfMonth, endOfMonth, getDaysInMonth, getDay, subMonths, ad
 
 export default function Updates() {
   const [logs, setLogs]           = useState([])
+  const [stockMovements, setStockMovements] = useState([])
   const [monthDate, setMonthDate] = useState(new Date())
   const [selectedDate, setSel]    = useState(null)
   const [selectedCat, setSelCat]  = useState(null)
@@ -19,10 +20,16 @@ export default function Updates() {
     setLoading(true)
     const start = format(startOfMonth(monthDate),'yyyy-MM-dd')
     const end   = format(endOfMonth(monthDate),'yyyy-MM-dd')+'T23:59:59'
-    const { data } = await supabase.from('update_log').select('*')
-      .gte('logged_at', start).lte('logged_at', end)
-      .order('logged_at',{ascending:false})
-    setLogs(data||[])
+    const [logsRes, movementsRes] = await Promise.all([
+      supabase.from('update_log').select('*')
+        .gte('logged_at', start).lte('logged_at', end)
+        .order('logged_at',{ascending:false}),
+      supabase.from('stock_movements').select('*')
+        .gte('created_at', start).lte('created_at', end)
+        .order('created_at',{ascending:false})
+    ])
+    setLogs(logsRes.data||[])
+    setStockMovements(movementsRes.data||[])
     setLoading(false)
   }
 
@@ -36,7 +43,8 @@ export default function Updates() {
 
   // Group by date
   const byDate = {}
-  logs.forEach(l => { const d=l.logged_at.split('T')[0]; if(!byDate[d])byDate[d]=[]; byDate[d].push(l) })
+  logs.forEach(l => { const d=l.logged_at.split('T')[0]; if(!byDate[d])byDate[d]=[]; byDate[d].push({...l, source:'log'}) })
+  stockMovements.forEach(m => { const d=m.created_at.split('T')[0]; if(!byDate[d])byDate[d]=[]; byDate[d].push({...m, source:'movement'}) })
 
   const selLogs = selectedDate ? (byDate[selectedDate]||[]) : (selectedCat ? logs.filter(l=>l.category===selectedCat) : [])
   const filtered = selLogs.filter(l=>{
@@ -48,7 +56,11 @@ export default function Updates() {
 
   // Group by category
   const byCategory = {}
-  filtered.forEach(l=>{ if(!byCategory[l.category])byCategory[l.category]=[]; byCategory[l.category].push(l) })
+  filtered.forEach(l=>{
+    const cat = l.source === 'movement' ? 'stock' : l.category
+    if(!byCategory[cat])byCategory[cat]=[]
+    byCategory[cat].push(l)
+  })
 
   const CAT_ICONS = { stock:'📦', bagstock:'🎒', job:'🔧', zone:'📍', settings:'⚙️', customer:'👤', payment:'💳', leave:'📋', attendance:'📍' }
 
@@ -157,11 +169,37 @@ export default function Updates() {
                     <div key={log.id} className="flex gap-3 py-2 border-b border-gray-50 last:border-0">
                       <div className="w-2 h-2 rounded-full flex-shrink-0 mt-1.5" style={{background:CAT_COLORS[log.category]||'#888780'}}/>
                       <div className="flex-1">
-                        <div className="text-xs font-medium">{log.description}</div>
-                        {log.extra && <div className="text-xs text-amber-700 mt-0.5">{log.extra}</div>}
-                        <div className="text-xs text-gray-400 mt-0.5">
-                          by <strong>{log.by_name}</strong> <span className={`badge role-${log.by_role}`}>{log.by_role}</span> · {fmt12(log.logged_at)}
-                        </div>
+                        {log.source === 'movement' ? (
+                          <>
+                            <div className="text-xs font-medium">
+                              {log.type === 'receive' && '📥 Stock Received'}
+                              {log.type === 'use' && '📤 Stock Used'}
+                              {log.type === 'dispatch' && '🚚 Stock Dispatched'}
+                              {log.type === 'add' && '➕ Stock Added'}
+                              {!['receive','use','dispatch','add'].includes(log.type) && `📦 ${log.type}`}
+                              {' — '} <strong>{log.stock_name}</strong>
+                            </div>
+                            <div className="text-xs text-gray-600 mt-1">
+                              Qty: {log.qty_before} → {log.qty_after} (Change: {log.qty_change > 0 ? '+' : ''}{log.qty_change})
+                            </div>
+                            <div className="text-xs text-gray-600 mt-1">
+                              📍 <strong>{log.branch === 'branch_1' ? '🏢 Branch 1' : '🏛️ Head Office'}</strong>
+                              {log.note && <> · Note: {log.note}</>}
+                            </div>
+                            <div className="text-xs text-gray-400 mt-0.5">
+                              by <strong>{log.by_name}</strong> <span className={`badge role-${log.by_role}`}>{log.by_role}</span> · {fmt12(log.created_at)}
+                            </div>
+                          </>
+                        ) : (
+                          <>
+                            <div className="text-xs font-medium">{log.description}</div>
+                            {log.extra && <div className="text-xs text-amber-700 mt-0.5">{log.extra}</div>}
+                            {log.branch && <div className="text-xs text-gray-600 mt-1">📍 <strong>{log.branch === 'branch_1' ? '🏢 Branch 1' : '🏛️ Head Office'}</strong></div>}
+                            <div className="text-xs text-gray-400 mt-0.5">
+                              by <strong>{log.by_name}</strong> <span className={`badge role-${log.by_role}`}>{log.by_role}</span> · {fmt12(log.logged_at)}
+                            </div>
+                          </>
+                        )}
                       </div>
                     </div>
                   ))}

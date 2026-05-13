@@ -7,7 +7,7 @@ import Modal, { ModalFooter } from '../components/Modal'
 
 export default function BagStock() {
   const { user }            = useAuth()
-  const { inventoryLocation } = useBusiness()
+  const { inventoryLocation, setInventoryLocation } = useBusiness()
   const [bags, setBags]     = useState([])
   const [stock, setStock]   = useState([])
   const [techs, setTechs]   = useState([])
@@ -85,7 +85,7 @@ export default function BagStock() {
     const updatedQty = stk.qty + bag.remaining_qty
     await supabase.from('stock').update({ qty: updatedQty, last_updated_by: user.name, last_updated_at: new Date().toISOString() }).eq('id', bag.stock_id)
     await supabase.from('bag_stock').update({ remaining_qty: 0 }).eq('id', bag.id)
-    await supabase.from('stock_movements').insert({ stock_id: bag.stock_id, stock_name: bag.stock_name, business: bag.business, type:'receive', qty_change: bag.remaining_qty, qty_before: stk.qty, qty_after: updatedQty, by_name: user.name, by_role: user.role, note: `Returned from ${bag.technician_name}'s bag` })
+    await supabase.from('stock_movements').insert({ stock_id: bag.stock_id, stock_name: bag.stock_name, business: bag.business, type:'receive', qty_change: bag.remaining_qty, qty_before: stk.qty, qty_after: updatedQty, by_name: user.name, by_role: user.role, note: `Returned from ${bag.technician_name}'s bag`, branch: inventoryLocation || 'branch_1' })
     await logAction(user, 'bagstock', `Returned ${bag.remaining_qty}x ${bag.stock_name} to inventory from ${bag.technician_name}`)
     loadBag(); loadAll()
   }
@@ -126,7 +126,19 @@ export default function BagStock() {
     <div className="p-2 sm:p-4">
       {/* Header - Responsive */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-4 mb-4">
-        <h1 className="page-title mb-0 text-2xl sm:text-3xl">Bag Stock</h1>
+        <div className="flex items-center gap-3">
+          <h1 className="page-title mb-0 text-2xl sm:text-3xl">Bag Stock</h1>
+          <div className="flex rounded-lg overflow-hidden border border-gray-200 text-xs">
+            <button onClick={()=>setInventoryLocation('head_office')}
+              className={`px-3 py-1.5 font-medium transition-colors ${inventoryLocation==='head_office'?'bg-purple-500 text-white':'bg-white text-gray-500 hover:bg-gray-50'}`}>
+              📦 Head
+            </button>
+            <button onClick={()=>setInventoryLocation('branch_1')}
+              className={`px-3 py-1.5 font-medium transition-colors ${inventoryLocation==='branch_1'?'bg-green-500 text-white':'bg-white text-gray-500 hover:bg-gray-50'}`}>
+              🏢 Branch 1
+            </button>
+          </div>
+        </div>
         <div className="flex gap-2 items-center flex-wrap">
           {!isTech && (
             <select className="input w-full sm:w-36 text-xs py-1.5" value={selTech} onChange={e=>{setSelTech(e.target.value);loadBag(e.target.value)}}>
@@ -196,12 +208,12 @@ export default function BagStock() {
           <thead><tr>
             {tab === 'history' ? (
               <>
-                <th className="th">Item</th><th className="th">Category</th><th className="th">Business</th>
+                <th className="th">Item</th><th className="th">Category</th><th className="th">Business</th><th className="th">Location</th>
                 <th className="th">Quantity Used</th><th className="th">Used Up Date</th>
               </>
             ) : (
               <>
-                <th className="th">Item</th><th className="th">Category</th><th className="th">Business</th>
+                <th className="th">Item</th><th className="th">Category</th><th className="th">Business</th><th className="th">Location</th>
                 <th className="th">Dispatched</th><th className="th">Remaining</th>
                 <th className="th">Dispatched by</th><th className="th">Date</th>
                 {(isAdmin||isMgr||isTech) && <th className="th">Action</th>}
@@ -216,6 +228,7 @@ export default function BagStock() {
                     <td className="td font-medium">{b.stock_name}</td>
                     <td className="td text-gray-500">{b.category}</td>
                     <td className="td"><span className={`badge ${b.business==='b2c'?'badge-b2c':'badge-b2b'}`}>{b.business?.toUpperCase()}</span></td>
+                    <td className="td text-sm">{b.branch === 'branch_1' ? '🏢 Branch 1' : '🏛️ Head Office'}</td>
                     <td className="td text-center">{b.qty_dispatched}</td>
                     <td className="td text-gray-400">{fmt12(b.last_used_at || b.dispatched_at)}</td>
                   </>
@@ -224,6 +237,7 @@ export default function BagStock() {
                     <td className="td font-medium">{b.stock_name}</td>
                     <td className="td text-gray-500">{b.category}</td>
                     <td className="td"><span className={`badge ${b.business==='b2c'?'badge-b2c':'badge-b2b'}`}>{b.business?.toUpperCase()}</span></td>
+                    <td className="td text-sm">{b.branch === 'branch_1' ? '🏢 Branch 1' : '🏛️ Head Office'}</td>
                     <td className="td text-center">{b.qty_dispatched}</td>
                     <td className="td">
                       <span className={`font-medium ${b.remaining_qty===0?'text-gray-400':b.remaining_qty<=2?'text-amber-600':'text-green-700'}`}>
@@ -272,6 +286,7 @@ export default function BagStock() {
                 <div className="flex-1">
                   <h3 className="font-semibold text-gray-800 text-sm">{b.stock_name}</h3>
                   <p className="text-xs text-gray-600">{b.category}</p>
+                  <p className="text-xs text-gray-500 mt-1">{b.branch === 'branch_1' ? '🏢 Branch 1' : '🏛️ Head Office'}</p>
                 </div>
                 <span className={`badge text-xs ${b.business==='b2c'?'badge-b2c':'badge-b2b'}`}>{b.business?.toUpperCase()}</span>
               </div>
