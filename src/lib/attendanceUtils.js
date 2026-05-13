@@ -176,13 +176,29 @@ export const getTodayDate = () => {
  */
 export const startAttendanceQR = async (technicianId, technicianName, branch = 'HEAD_OFFICE') => {
   try {
+    const today = getTodayDate();
+    
     // Validation: Check if technician already has active session
     const activeSession = await getActiveTechnicianSession(technicianId);
     if (activeSession) {
-      throw new Error('Technician already has an active session. Must end previous session first.');
+      throw new Error('⚠️ Technician already has an active session. Must end previous session first.');
     }
 
-    const today = getTodayDate();
+    // Validation: Check for any session already started today (prevent duplicate)
+    const { data: todaySessions, error: checkError } = await supabase
+      .from('technician_attendance_tracking')
+      .select('*')
+      .eq('technician_id', technicianId)
+      .eq('attendance_date', today);
+
+    if (checkError) throw checkError;
+
+    // If there's already a completed session today, that's ok. But if there's any started session, it's not ok.
+    const startedToday = todaySessions?.some(s => s.start_time && (!s.end_time || s.status === 'Working'));
+    if (startedToday) {
+      throw new Error('⚠️ You already have a session started today. End it before starting a new one.');
+    }
+
     const currentTime = new Date().toISOString();
 
     // Create new attendance record
@@ -203,7 +219,7 @@ export const startAttendanceQR = async (technicianId, technicianName, branch = '
 
     if (error) throw error;
     
-    console.log(`✅ Attendance started for ${technicianName} at ${formatTime(currentTime)}`);
+    console.log(`✅ Attendance started for ${technicianName} at ${formatTime(currentTime)} - Timing Started!`);
     return data[0];
   } catch (error) {
     console.error('Error starting attendance:', error);
@@ -227,7 +243,7 @@ export const endAttendanceQR = async (technicianId) => {
     const currentTime = new Date().toISOString();
 
     // Update the attendance record
-    const { data, error } = await supabase
+    const { data: updateData, error: updateError } = await supabase
       .from('technician_attendance_tracking')
       .update({
         end_time: currentTime,
@@ -237,10 +253,20 @@ export const endAttendanceQR = async (technicianId) => {
       .eq('id', activeSession.id)
       .select();
 
-    if (error) throw error;
+    if (updateError) throw updateError;
 
-    console.log(`✅ Attendance ended for ${activeSession.technician_name}`);
-    return data[0];
+    // Fetch the updated record again to get trigger-calculated values (total_minutes, total_hours)
+    // This ensures we have the calculated duration values
+    const { data: fetchData, error: fetchError } = await supabase
+      .from('technician_attendance_tracking')
+      .select('*')
+      .eq('id', activeSession.id)
+      .single();
+
+    if (fetchError) throw fetchError;
+
+    console.log(`✅ Attendance ended for ${activeSession.technician_name} - Duration: ${formatDuration(fetchData.total_minutes)}`);
+    return fetchData;
   } catch (error) {
     console.error('Error ending attendance:', error);
     throw error;
@@ -454,6 +480,24 @@ export const calculateElapsedTime = (startTime) => {
     totalMinutes: diffMins,
     formatted: formatDuration(diffMins),
   };
+};
+
+/**
+ * Manually calculate total minutes between start and end times
+ * Used as fallback if database trigger doesn't calculate properly
+ * @param {string} startTime - ISO timestamp
+ * @param {string} endTime - ISO timestamp
+ * @returns {number} - Total minutes
+ */
+export const calculateTotalMinutes = (startTime, endTime) => {
+  if (!startTime || !endTime) return 0;
+  
+  const start = new Date(startTime);
+  const end = new Date(endTime);
+  const diffMs = end - start;
+  const diffMins = Math.floor(diffMs / 60000);
+  
+  return Math.max(0, diffMins); // Ensure non-negative value
 };
 
 /**

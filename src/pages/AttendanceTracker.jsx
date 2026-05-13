@@ -1,12 +1,14 @@
 // Attendance Tracker - View attendance history and analytics
 import React, { useState, useEffect } from 'react';
 import Toast from '../components/Toast.jsx';
+import { supabase } from '../lib/supabase.js';
 import {
   getTodayAttendance,
   getAttendanceByDateRange,
   getEmployeeAttendance,
   formatTime,
   formatDate,
+  formatDuration,
 } from '../lib/attendanceUtils.js';
 
 const AttendanceTracker = () => {
@@ -59,7 +61,10 @@ const AttendanceTracker = () => {
         default:
           break;
       }
-      setAttendance(data);
+      
+      // Merge checkout data
+      const mergedData = await mergeCheckoutData(data);
+      setAttendance(mergedData);
     } catch (error) {
       setToast({
         message: error.message || 'Error fetching attendance',
@@ -68,6 +73,42 @@ const AttendanceTracker = () => {
       setView(view);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const mergeCheckoutData = async (attendanceData) => {
+    try {
+      // Fetch all checkout logs
+      const { data: checkoutLogs, error } = await supabase
+        .from('checkout_logs')
+        .select('*');
+
+      if (error) {
+        console.error('Error fetching checkout logs:', error);
+        return attendanceData;
+      }
+
+      // Merge checkout data with attendance records
+      const mergedData = attendanceData.map((attendance) => {
+        const checkout = checkoutLogs?.find(
+          (log) =>
+            log.technician_id === attendance.employee_id &&
+            new Date(log.check_in_time).toDateString() ===
+              new Date(attendance.attendance_date).toDateString()
+        );
+
+        return {
+          ...attendance,
+          check_out_time: checkout?.check_out_time || null,
+          total_hours: checkout?.total_hours || null,
+          checkout_type: checkout?.checkout_type || 'pending',
+        };
+      });
+
+      return mergedData;
+    } catch (error) {
+      console.error('Error merging checkout data:', error);
+      return attendanceData;
     }
   };
 
@@ -91,7 +132,8 @@ const AttendanceTracker = () => {
     setLoading(true);
     try {
       const data = await getAttendanceByDateRange(startDate, endDate);
-      setAttendance(data);
+      const mergedData = await mergeCheckoutData(data);
+      setAttendance(mergedData);
     } catch (error) {
       setToast({
         message: error.message || 'Error fetching attendance',
@@ -114,7 +156,8 @@ const AttendanceTracker = () => {
     setLoading(true);
     try {
       const data = await getEmployeeAttendance(employeeId);
-      setAttendance(data);
+      const mergedData = await mergeCheckoutData(data);
+      setAttendance(mergedData);
     } catch (error) {
       setToast({
         message: error.message || 'Error fetching attendance',
@@ -304,6 +347,15 @@ const AttendanceTracker = () => {
                       Check-in Time
                     </th>
                     <th className="px-6 py-3 text-left text-sm font-bold text-gray-700">
+                      Check-out Time
+                    </th>
+                    <th className="px-6 py-3 text-left text-sm font-bold text-gray-700">
+                      Total Hours
+                    </th>
+                    <th className="px-6 py-3 text-left text-sm font-bold text-gray-700">
+                      Checkout Type
+                    </th>
+                    <th className="px-6 py-3 text-left text-sm font-bold text-gray-700">
                       Date
                     </th>
                   </tr>
@@ -328,6 +380,25 @@ const AttendanceTracker = () => {
                       <td className="px-6 py-4 text-sm font-mono text-green-600">
                         {formatTime(record.check_in_time)}
                       </td>
+                      <td className="px-6 py-4 text-sm font-mono text-red-600">
+                        {record.check_out_time ? formatTime(record.check_out_time) : '⏳ Pending'}
+                      </td>
+                      <td className="px-6 py-4 text-sm font-semibold text-blue-600">
+                        {record.total_hours ? `${record.total_hours.toFixed(2)}h` : '—'}
+                      </td>
+                      <td className="px-6 py-4 text-sm">
+                        <span className={`px-3 py-1 rounded-full font-semibold ${
+                          record.checkout_type === 'normal' ? 'bg-green-100 text-green-700' :
+                          record.checkout_type === 'permission' ? 'bg-yellow-100 text-yellow-700' :
+                          record.checkout_type === 'leave' ? 'bg-purple-100 text-purple-700' :
+                          'bg-gray-100 text-gray-700'
+                        }`}>
+                          {record.checkout_type === 'normal' ? '✓ Normal' :
+                           record.checkout_type === 'permission' ? '⏱️ Permission' :
+                           record.checkout_type === 'leave' ? '📅 Leave' :
+                           'Pending'}
+                        </span>
+                      </td>
                       <td className="px-6 py-4 text-sm text-gray-700">
                         {formatDate(record.attendance_date)}
                       </td>
@@ -348,9 +419,12 @@ const AttendanceTracker = () => {
 
         {/* Export Info */}
         <div className="mt-8 bg-blue-50 border-l-4 border-blue-500 rounded-lg p-6">
-          <h4 className="font-bold text-blue-900 mb-2">💡 Tips</h4>
+          <h4 className="font-bold text-blue-900 mb-2">💡 Features</h4>
           <ul className="text-blue-800 text-sm space-y-1">
-            <li>✓ Use "Today" view for real-time attendance monitoring</li>
+            <li>✓ View check-in and check-out times</li>
+            <li>✓ Track total hours worked per employee</li>
+            <li>✓ See checkout type: Normal, Permission, or Leave</li>
+            <li>✓ Use "Today" view for real-time monitoring</li>
             <li>✓ Use "Date Range" for weekly or monthly reports</li>
             <li>✓ Use "Employee" view to track individual attendance</li>
             <li>✓ Records are sorted by most recent first</li>

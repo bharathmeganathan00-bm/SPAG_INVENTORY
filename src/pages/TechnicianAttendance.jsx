@@ -9,6 +9,7 @@ import {
   startAttendanceQR,
   endAttendanceQR,
   getActiveTechnicianSession,
+  calculateTotalMinutes,
   formatTime,
   formatDate,
   formatDuration,
@@ -145,7 +146,7 @@ const TechnicianAttendance = ({ technicianId, technicianName, branch = 'HEAD_OFF
       setElapsedTime('00:00:00');
       
       setToast({
-        message: `✅ Attendance started at ${formatTime(result.start_time)}`,
+        message: `✅ Attendance started at ${formatTime(result.start_time)} - ⏱️ Timing Started!`,
         type: 'success',
       });
 
@@ -173,11 +174,18 @@ const TechnicianAttendance = ({ technicianId, technicianName, branch = 'HEAD_OFF
       }
 
       const result = await endAttendanceQR(technicianId);
+      
+      // Ensure total_minutes is available (fallback calculation if database trigger didn't calculate it)
+      let totalMinutes = result.total_minutes;
+      if (!totalMinutes && result.start_time && result.end_time) {
+        totalMinutes = calculateTotalMinutes(result.start_time, result.end_time);
+      }
+
       setActiveSession(null);
       setElapsedTime('00:00:00');
       setShowEndScanner(false);
 
-      const duration = formatDuration(result.total_minutes);
+      const duration = formatDuration(totalMinutes);
       setToast({
         message: `✅ Attendance completed! Total work time: ${duration}`,
         type: 'success',
@@ -211,6 +219,47 @@ const TechnicianAttendance = ({ technicianId, technicianName, branch = 'HEAD_OFF
         message: `✅ Attendance completed. Total: ${formatDuration(minutes)}`,
         type: 'success',
       });
+    }
+  };
+
+  const handleInstantCheckOut = async () => {
+    setScannerLoading(true);
+    setValidationError('');
+    
+    try {
+      // Validation: Prevent END before START
+      if (!activeSession || activeSession.end_time) {
+        throw new Error('⚠️ No active session to end. Start attendance first.');
+      }
+
+      const result = await endAttendanceQR(technicianId);
+      
+      // Ensure total_minutes is available (fallback calculation if database trigger didn't calculate it)
+      let totalMinutes = result.total_minutes;
+      if (!totalMinutes && result.start_time && result.end_time) {
+        totalMinutes = calculateTotalMinutes(result.start_time, result.end_time);
+      }
+
+      setActiveSession(null);
+      setElapsedTime('00:00:00');
+      setShowEndScanner(false);
+
+      const duration = formatDuration(totalMinutes);
+      setToast({
+        message: `✅ Attendance completed! Total work time: ${duration}`,
+        type: 'success',
+      });
+
+      await loadTodayAttendance();
+    } catch (error) {
+      const errorMsg = error.message || 'Error ending attendance';
+      setValidationError(errorMsg);
+      setToast({
+        message: errorMsg,
+        type: 'error',
+      });
+    } finally {
+      setScannerLoading(false);
     }
   };
 
@@ -306,6 +355,15 @@ const TechnicianAttendance = ({ technicianId, technicianName, branch = 'HEAD_OFF
                       📍 Scan QR code in the END SCANNER section below when done
                     </p>
                   </div>
+
+                  {/* Instant Checkout Button */}
+                  <button
+                    onClick={handleInstantCheckOut}
+                    disabled={scannerLoading}
+                    className="w-full mt-6 px-8 py-4 bg-red-600 text-white font-bold rounded-lg hover:bg-red-700 active:scale-95 transition-all text-lg shadow-lg disabled:bg-gray-400 disabled:cursor-not-allowed"
+                  >
+                    {scannerLoading ? '⏳ Processing...' : '🔴 Instant Checkout'}
+                  </button>
                 </div>
               </div>
             )}
