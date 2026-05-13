@@ -29,11 +29,14 @@ export default function Inventory() {
   useEffect(() => { load() }, [business, inventoryLocation])
 
   async function load() {
+    // Query items for current business and location
     const { data } = await supabase.from('stock').select('*').eq('business', business).eq('branch', inventoryLocation).order('selling_price', { ascending: false })
     if (data) {
       data.sort((a, b) => b.qty - a.qty)
+      setItems(data)
+    } else {
+      setItems([])
     }
-    setItems(data || [])
   }
 
   const categories = [...new Set(items.map(i=>i.category))].sort()
