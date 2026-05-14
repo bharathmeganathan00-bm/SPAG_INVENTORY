@@ -22,6 +22,7 @@ export default function Customers() {
   const [branchFilter, setBranchFilter] = useState('branch_1') // 'head_office', 'branch_1', or 'all'
   const [customers, setCustomers] = useState([])
   const [spareItems, setSpareItems] = useState([])
+  const [allLocationsStock, setAllLocationsStock] = useState([])
   const [search, setSearch]       = useState('')
   const [filterStatus, setFilter] = useState('all')
   const [filterSource, setFilterSource] = useState('all')
@@ -58,6 +59,14 @@ export default function Customers() {
   async function load() {
     const { data: modelsData } = await supabase.from('stock').select('*').eq('branch', branchFilter === 'all' ? 'branch_1' : branchFilter).order('category')
     setSpareItems(modelsData || [])
+
+    // Fetch inventory from both head office and branch for the modal display
+    const { data: allStockData } = await supabase.from('stock').select('*').eq('business', activeTab).order('branch').order('category')
+    const stockWithLocation = (allStockData || []).map(item => ({
+      ...item,
+      locationLabel: item.branch === 'head_office' ? '📦 Head Office' : '🏢 Branch 1'
+    }))
+    setAllLocationsStock(stockWithLocation)
 
     // Fetch all customers with pagination since Supabase limits to 1000 per query
     let allCustomers = []
@@ -201,49 +210,65 @@ export default function Customers() {
       // Reduce inventory for selected spares
       if (selectedSpares.length > 0) {
         for (const spare of selectedSpares) {
-          // Get the current stock item
-          const { data: stockItem } = await supabase
-            .from('stock')
-            .select('*')
-            .eq('id', spare.id)
-            .eq('business', activeTab)
-            .eq('branch', form.branch || inventoryLocation)
-            .single()
-          
-          if (stockItem) {
-            const before = stockItem.qty
-            const after = before - spare.qty
-            
-            // Update stock quantity
-            await supabase
+          try {
+            // Get the current stock item - using a simpler query pattern
+            const { data: stockItem, error: fetchError } = await supabase
               .from('stock')
-              .update({ 
-                qty: after, 
-                last_updated_by: user.name, 
-                last_updated_at: new Date().toISOString() 
-              })
+              .select('*')
               .eq('id', spare.id)
+              .single()
             
-            // Log stock movement
-            await supabase
-              .from('stock_movements')
-              .insert({
-                stock_id: spare.id,
-                stock_name: spare.name,
-                business: activeTab,
-                branch: form.branch || inventoryLocation,
-                type: 'dispatch',
-                qty_change: -spare.qty,
-                qty_before: before,
-                qty_after: after,
-                selling_price: stockItem.selling_price,
-                note: `Used for new customer: ${form.name}`,
-                by_name: user.name,
-                by_role: user.role
-              })
+            if (fetchError) {
+              console.warn(`Could not fetch stock item ${spare.id}:`, fetchError.message)
+              continue
+            }
             
-            // Log action
-            await logAction(user, 'stock', `Reduced ${spare.qty} units of ${spare.name} for customer "${form.name}" [${activeTab.toUpperCase()}] [${form.branch === 'head_office' ? 'Head Office' : 'Branch 1'}]`, form.branch || inventoryLocation)
+            if (stockItem) {
+              const before = stockItem.qty
+              const after = before - spare.qty
+              
+              // Update stock quantity
+              const { error: updateError } = await supabase
+                .from('stock')
+                .update({ 
+                  qty: after, 
+                  last_updated_by: user.name, 
+                  last_updated_at: new Date().toISOString() 
+                })
+                .eq('id', spare.id)
+              
+              if (updateError) {
+                console.warn(`Could not update stock for ${spare.name}:`, updateError.message)
+                continue
+              }
+              
+              // Log stock movement
+              const { error: logError } = await supabase
+                .from('stock_movements')
+                .insert({
+                  stock_id: spare.id,
+                  stock_name: spare.name,
+                  business: activeTab,
+                  branch: form.branch || inventoryLocation,
+                  type: 'dispatch',
+                  qty_change: -spare.qty,
+                  qty_before: before,
+                  qty_after: after,
+                  selling_price: stockItem.selling_price || 0,
+                  note: `Used for new customer: ${form.name}`,
+                  by_name: user.name,
+                  by_role: user.role
+                })
+              
+              if (logError) {
+                console.warn(`Could not log stock movement for ${spare.name}:`, logError.message)
+              }
+              
+              // Log action
+              await logAction(user, 'stock', `Reduced ${spare.qty} units of ${spare.name} for customer "${form.name}" [${activeTab.toUpperCase()}] [${form.branch === 'head_office' ? 'Head Office' : 'Branch 1'}]`, form.branch || inventoryLocation)
+            }
+          } catch (err) {
+            console.warn(`Error processing spare ${spare.name}:`, err.message)
           }
         }
       }
@@ -869,15 +894,19 @@ export default function Customers() {
               <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 space-y-3">
                 <div className="font-medium text-blue-900 text-sm">📦 Select Spare Parts from Inventory (with quantities)</div>
                 
-                {/* Category Buttons */}
+                {/* Category Selection Buttons */}
                 <div>
-                  <label className="label text-sm">Choose Category:</label>
-                  <div className="flex flex-wrap gap-2 mb-3">
-                    {[...new Set(spareItems.map(i=>i.category))].sort().map(cat=>(
+                  <label className="label text-sm font-semibold mb-2">Choose Category:</label>
+                  <div className="flex flex-wrap gap-2">
+                    {['Cabinet', 'Filter', 'Fittings & Accessories', 'Pump & Electrical', 'Fully Automatic Water Level Controller'].map(cat => (
                       <button
                         key={cat}
-                        onClick={()=>{setSelectedCategory(cat); setCategorySearch('')}}
-                        className={`px-3 py-2 rounded-lg text-sm font-medium transition ${selectedCategory===cat ? 'bg-blue-600 text-white' : 'bg-white border border-blue-300 text-blue-600 hover:bg-blue-50'}`}
+                        onClick={() => {setSelectedCategory(cat); setCategorySearch('')}}
+                        className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${
+                          selectedCategory === cat 
+                            ? 'bg-blue-600 text-white shadow-md' 
+                            : 'bg-white border-2 border-blue-300 text-blue-600 hover:bg-blue-50'
+                        }`}
                       >
                         {cat}
                       </button>
@@ -885,7 +914,7 @@ export default function Customers() {
                   </div>
                 </div>
 
-                {/* Search Bar for Selected Category */}
+                {/* Search Bar - Shows after category selection */}
                 {selectedCategory && (
                   <div>
                     <input 
@@ -893,77 +922,104 @@ export default function Customers() {
                       className="input w-full" 
                       placeholder={`Search in ${selectedCategory}...`}
                       value={categorySearch}
-                      onChange={e=>setCategorySearch(e.target.value)}
+                      onChange={e => setCategorySearch(e.target.value)}
                     />
                   </div>
                 )}
 
-                {/* Items for Selected Category with Quantity Input */}
+                {/* Inventory Table - Selected Category Only */}
                 {selectedCategory && (
-                  <div className="space-y-2 max-h-60 overflow-y-auto border border-gray-300 rounded p-3 bg-white">
-                    {spareItems
-                      .filter(i=>i.category===selectedCategory)
-                      .filter(i=>i.name.toLowerCase().includes(categorySearch.toLowerCase()))
-                      .map(item=>{
-                        const existing = selectedSpares.find(s => s.id === item.id);
-                        const qty = existing ? existing.qty : 0;
-                        return (
-                          <div key={item.id} className="flex items-center gap-3 p-2 border border-gray-200 rounded hover:bg-blue-50">
-                            <div className="flex-1">
-                              <div className="font-medium text-gray-800">{item.name}</div>
-                              <div className="text-xs text-gray-500">Stock: {item.qty}</div>
-                            </div>
-                            <div className="flex items-center gap-2">
-                              <input 
-                                type="number" 
-                                min="0" 
-                                max={item.qty} 
-                                value={qty} 
-                                onChange={e => {
-                                  const newQty = parseInt(e.target.value) || 0;
-                                  if (newQty === 0) {
-                                    setSelectedSpares(s => s.filter(x => x.id !== item.id));
-                                  } else {
-                                    setSelectedSpares(s => {
-                                      const exists = s.find(x => x.id === item.id);
-                                      if (exists) {
-                                        return s.map(x => x.id === item.id ? {...x, qty: newQty} : x);
-                                      } else {
-                                        return [...s, {id: item.id, name: item.name, qty: newQty}];
-                                      }
-                                    });
-                                  }
-                                }}
-                                className="input w-16 text-center text-sm py-1"
-                                placeholder="0"
-                              />
-                              <span className="text-xs text-gray-600">qty</span>
-                            </div>
-                          </div>
+                  <div className="bg-white rounded-lg border border-blue-200 overflow-hidden">
+                    <div className="bg-blue-100 px-3 py-2 font-semibold text-sm text-blue-900">{selectedCategory}</div>
+                    
+                    {(() => {
+                      let categoryItems = allLocationsStock.filter(item => item.category === selectedCategory);
+                      // Filter by search text if provided
+                      if (categorySearch) {
+                        categoryItems = categoryItems.filter(item => 
+                          item.name.toLowerCase().includes(categorySearch.toLowerCase())
                         );
-                      })
-                    }
-                    {spareItems.filter(i=>i.category===selectedCategory).filter(i=>i.name.toLowerCase().includes(categorySearch.toLowerCase())).length === 0 && (
-                      <div className="text-center text-gray-500 py-4 text-sm">No items found in this category</div>
-                    )}
+                      }
+                      
+                      return categoryItems.length > 0 ? (
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-xs">
+                            <thead>
+                              <tr className="bg-blue-50 border-b border-blue-200">
+                                <th className="px-3 py-2 text-left font-semibold text-gray-700">Item Name</th>
+                                <th className="px-3 py-2 text-center font-semibold text-gray-700">Location</th>
+                                <th className="px-3 py-2 text-center font-semibold text-gray-700">Qty</th>
+                                <th className="px-3 py-2 text-center font-semibold text-gray-700">Select Qty</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {categoryItems.map((item) => {
+                                const existing = selectedSpares.find(s => s.id === item.id);
+                                const selectedQty = existing ? existing.qty : 0;
+                                const locationLabel = item.branch === 'head_office' ? '📦 HEAD' : '🏢 BR1';
+                                
+                                return (
+                                  <tr key={`${item.id}-${item.branch}`} className="border-b border-gray-200 hover:bg-blue-50 transition">
+                                    <td className="px-3 py-2 text-gray-800 font-medium">{item.name}</td>
+                                    <td className="px-3 py-2 text-center text-gray-600">{locationLabel}</td>
+                                    <td className="px-3 py-2 text-center font-semibold">{item.qty}</td>
+                                    <td className="px-3 py-2 text-center">
+                                      <input 
+                                        type="number" 
+                                        min="0" 
+                                        max={item.qty} 
+                                        value={selectedQty} 
+                                        onChange={e => {
+                                          const newQty = parseInt(e.target.value) || 0;
+                                          if (newQty === 0) {
+                                            setSelectedSpares(s => s.filter(x => x.id !== item.id));
+                                          } else {
+                                            setSelectedSpares(s => {
+                                              const exists = s.find(x => x.id === item.id);
+                                              if (exists) {
+                                                return s.map(x => x.id === item.id ? {...x, qty: newQty} : x);
+                                              } else {
+                                                return [...s, {id: item.id, name: item.name, qty: newQty, branch: item.branch}];
+                                              }
+                                            });
+                                          }
+                                        }}
+                                        className="input w-12 text-center text-sm py-1"
+                                        placeholder="0"
+                                      />
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      ) : (
+                        <div className="px-3 py-8 text-xs text-gray-400 text-center">No items found</div>
+                      );
+                    })()}
                   </div>
+                )}
+
+                {!selectedCategory && (
+                  <div className="text-xs text-gray-500 text-center py-4">Select a category to view items</div>
                 )}
 
                 {/* Display Selected Spares Summary */}
                 {selectedSpares.length > 0 && (
                   <div className="bg-white rounded-lg p-3 border border-blue-100">
-                    <div className="text-xs font-bold text-gray-700 mb-2">✓ Selected Spares:</div>
-                    <div className="space-y-1">
+                    <div className="text-xs font-bold text-gray-700 mb-2">✓ Selected Spares ({selectedSpares.length}):</div>
+                    <div className="space-y-1 max-h-48 overflow-y-auto">
                       {selectedSpares.map((spare, idx) => (
-                        <div key={idx} className="flex justify-between items-center text-sm">
+                        <div key={idx} className="flex justify-between items-center text-sm px-2 py-1 bg-blue-50 rounded">
                           <span className="font-medium text-gray-800">{spare.name}</span>
                           <div className="flex gap-2 items-center">
-                            <span className="bg-blue-100 text-blue-700 px-2 py-1 rounded text-xs font-semibold">{spare.qty}x</span>
+                            <span className="bg-blue-100 text-blue-700 px-2 py-0.5 rounded text-xs font-semibold">{spare.qty}x</span>
                             <button
                               onClick={() => setSelectedSpares(s => s.filter(x => x.id !== spare.id))}
                               className="text-red-500 hover:text-red-700 text-xs hover:underline"
                             >
-                              ✕
+                              ✕ Remove
                             </button>
                           </div>
                         </div>

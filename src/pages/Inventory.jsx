@@ -126,7 +126,7 @@ export default function Inventory() {
 
   const isB2C = business === 'b2c'
   const isHeadOffice = inventoryLocation === 'head_office'
-  const componentCategories = ['Cabinet', 'Filter', 'Pump & Electrical', 'Fittings & Accessories', 'Other']
+  const componentCategories = ['Cabinet', 'Filter', 'Pump & Electrical','Fully Automatic Water Level Controller', 'Fittings & Accessories', 'Other']
 
   function EditableCell({ item, field, type='text', canEdit }) {
     const isEditing = editingCell?.id===item.id && editingCell?.field===field
