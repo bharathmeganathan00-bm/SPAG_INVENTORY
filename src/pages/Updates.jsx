@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
+import { useBusiness } from '../context/BusinessContext'
 import { fmt12, CAT_COLORS, CAT_LABELS } from '../lib/utils'
 import { format, startOfMonth, endOfMonth, getDaysInMonth, getDay, subMonths, addMonths } from 'date-fns'
 
 export default function Updates() {
+  const { inventoryLocation, setInventoryLocation } = useBusiness()
   const [logs, setLogs]           = useState([])
   const [stockMovements, setStockMovements] = useState([])
   const [monthDate, setMonthDate] = useState(new Date())
@@ -14,7 +16,7 @@ export default function Updates() {
   const [roleFilter, setRole]     = useState('all')
   const [loading, setLoading]     = useState(true)
 
-  useEffect(() => { load() }, [monthDate])
+  useEffect(() => { load() }, [monthDate, inventoryLocation])
 
   async function load() {
     setLoading(true)
@@ -23,9 +25,11 @@ export default function Updates() {
     const [logsRes, movementsRes] = await Promise.all([
       supabase.from('update_log').select('*')
         .gte('logged_at', start).lte('logged_at', end)
+        .eq('branch', inventoryLocation)
         .order('logged_at',{ascending:false}),
       supabase.from('stock_movements').select('*')
         .gte('created_at', start).lte('created_at', end)
+        .eq('branch', inventoryLocation)
         .order('created_at',{ascending:false})
     ])
     setLogs(logsRes.data||[])
@@ -67,7 +71,19 @@ export default function Updates() {
   return (
     <div>
       <div className="flex items-center justify-between mb-4">
-        <h1 className="page-title mb-0">Updates</h1>
+        <div className="flex items-center gap-3">
+          <h1 className="page-title mb-0">Updates</h1>
+          <div className="flex rounded-lg overflow-hidden border border-gray-200 text-xs">
+            <button onClick={()=>setInventoryLocation('head_office')}
+              className={`px-4 py-1.5 font-medium transition-colors ${inventoryLocation==='head_office'?'bg-purple-500 text-white':'bg-white text-gray-500 hover:bg-gray-50'}`}>
+              📦 Head Office
+            </button>
+            <button onClick={()=>setInventoryLocation('branch_1')}
+              className={`px-4 py-1.5 font-medium transition-colors ${inventoryLocation!=='head_office'?'bg-green-500 text-white':'bg-white text-gray-500 hover:bg-gray-50'}`}>
+              🏢 Branch 1
+            </button>
+          </div>
+        </div>
         <div className="flex gap-2 items-center">
           <button className="btn btn-sm" onClick={()=>{setMonthDate(m=>subMonths(m,1));setSel(null);setSelCat(null)}}>← Prev</button>
           <span className="font-medium text-sm min-w-[100px] text-center">{MONTHS[month]} {year}</span>
@@ -78,7 +94,7 @@ export default function Updates() {
       {/* Calendar */}
       <div className="card">
         <div className="text-xs font-medium text-gray-500 mb-3">
-          Permanent change log — click a highlighted date to see all changes
+          Permanent change log for <strong>{inventoryLocation === 'head_office' ? '🏛️ Head Office' : '🏢 Branch 1'}</strong> — click a highlighted date to see all changes
         </div>
 
         <div className="grid grid-cols-7 gap-1 mb-1">
@@ -182,10 +198,6 @@ export default function Updates() {
                             <div className="text-xs text-gray-600 mt-1">
                               Qty: {log.qty_before} → {log.qty_after} (Change: {log.qty_change > 0 ? '+' : ''}{log.qty_change})
                             </div>
-                            <div className="text-xs text-gray-600 mt-1">
-                              📍 <strong>{log.branch === 'branch_1' ? '🏢 Branch 1' : '🏛️ Head Office'}</strong>
-                              {log.note && <> · Note: {log.note}</>}
-                            </div>
                             <div className="text-xs text-gray-400 mt-0.5">
                               by <strong>{log.by_name}</strong> <span className={`badge role-${log.by_role}`}>{log.by_role}</span> · {fmt12(log.created_at)}
                             </div>
@@ -194,7 +206,6 @@ export default function Updates() {
                           <>
                             <div className="text-xs font-medium">{log.description}</div>
                             {log.extra && <div className="text-xs text-amber-700 mt-0.5">{log.extra}</div>}
-                            {log.branch && <div className="text-xs text-gray-600 mt-1">📍 <strong>{log.branch === 'branch_1' ? '🏢 Branch 1' : '🏛️ Head Office'}</strong></div>}
                             <div className="text-xs text-gray-400 mt-0.5">
                               by <strong>{log.by_name}</strong> <span className={`badge role-${log.by_role}`}>{log.by_role}</span> · {fmt12(log.logged_at)}
                             </div>
@@ -212,7 +223,7 @@ export default function Updates() {
 
       {!selectedDate && !loading && !selectedCat && (
         <div className="card text-center py-10">
-          <p className="text-sm text-gray-400">Click a highlighted date or a category to see all changes</p>
+          <p className="text-sm text-gray-400">Click a highlighted date or a category to see all changes for <strong>{inventoryLocation === 'head_office' ? '🏛️ Head Office' : '🏢 Branch 1'}</strong></p>
           <p className="text-xs text-gray-300 mt-1">Blue dates have recorded activity · {logs.length} entries this month</p>
         </div>
       )}

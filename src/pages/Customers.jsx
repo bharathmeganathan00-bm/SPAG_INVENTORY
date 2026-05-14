@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
 import { useBusiness } from '../context/BusinessContext'
-import { fmt12, fmtD, fmtM } from '../lib/utils'
+import { fmt12, fmtD, fmtM, logAction } from '../lib/utils'
 import Modal, { ModalFooter } from '../components/Modal'
 
 const STATUS_COLORS = {
@@ -19,6 +19,7 @@ export default function Customers() {
   const { user } = useAuth()
   const { inventoryLocation, setInventoryLocation } = useBusiness()
   const [activeTab, setActiveTab] = useState('b2c')
+  const [branchFilter, setBranchFilter] = useState('branch_1') // 'head_office', 'branch_1', or 'all'
   const [customers, setCustomers] = useState([])
   const [spareItems, setSpareItems] = useState([])
   const [search, setSearch]       = useState('')
@@ -39,22 +40,23 @@ export default function Customers() {
   const [selectedCategory, setSelectedCategory] = useState('')
   const [categorySearch, setCategorySearch] = useState('')
   const [selectedSpares, setSelectedSpares] = useState([])
-  const [form, setForm]           = useState({ name:'', mobile:'', address:'', area:'', customer_id:'', business_type:'b2c', source:'offline', since: new Date().toISOString().split('T')[0], mention:'', total_amount:'', initial_amount:'', pending_amount:'', purifier_model_id:'', type:'installation', branch: inventoryLocation })
+  const [form, setForm]           = useState({ name:'', mobile:'', address:'', area:'', customer_id:'', business_type:'b2c', source:'offline', since: new Date().toISOString().split('T')[0], mention:'', total_amount:'', initial_amount:'', pending_amount:'', purifier_model_id:'', type:'installation', branch: branchFilter === 'all' ? 'branch_1' : branchFilter })
   const [filterType, setFilterType] = useState('all')
+  
   const canEdit     = user.role === 'admin' || user.role === 'manager'
   const canSeeNotes = user.role !== 'technician'
 
-  useEffect(() => { load() }, [activeTab, inventoryLocation])
+  useEffect(() => { load() }, [activeTab, branchFilter])
 
-  // Reset form business_type when switching tabs
+  // Reset form business_type and branch when switching tabs or branches
   useEffect(() => {
     if (!addModal) {
-      setForm(f => ({ ...f, business_type: activeTab }))
+      setForm(f => ({ ...f, business_type: activeTab, branch: branchFilter === 'all' ? 'branch_1' : branchFilter }))
     }
-  }, [activeTab, addModal])
+  }, [activeTab, branchFilter, addModal])
 
   async function load() {
-    const { data: modelsData } = await supabase.from('stock').select('*').eq('branch', inventoryLocation).order('category')
+    const { data: modelsData } = await supabase.from('stock').select('*').eq('branch', branchFilter === 'all' ? 'branch_1' : branchFilter).order('category')
     setSpareItems(modelsData || [])
 
     // Fetch all customers with pagination since Supabase limits to 1000 per query
@@ -62,10 +64,17 @@ export default function Customers() {
     let from = 0
     const pageSize = 1000
     while (true) {
-      const { data: customersData } = await supabase
+      let query = supabase
         .from('customers')
         .select('*')
         .eq('business_type', activeTab)
+      
+      // Only filter by branch if not viewing all customers
+      if (branchFilter !== 'all') {
+        query = query.eq('branch', branchFilter)
+      }
+      
+      const { data: customersData } = await query
         .order('name')
         .range(from, from + pageSize - 1)
       if (!customersData || customersData.length === 0) break
@@ -87,6 +96,7 @@ export default function Customers() {
       ])
       const purifiersData = purifiersResponse.data || []
       const serviceCallsData = serviceCallsResponse.data || []
+      
       const purifiersMap = {}
       purifiersData.filter(p => customerIds.includes(p.customer_id)).forEach(p => {
         if (!purifiersMap[p.customer_id]) purifiersMap[p.customer_id] = []
@@ -131,9 +141,9 @@ export default function Customers() {
     
     try {
       // Calculate pending amount: total - initial
-      const totalAmt = Number(form.total_amount) || 0
       const initialAmt = Number(form.initial_amount) || 0
-      const pendingAmt = totalAmt - initialAmt
+      const totalAmount = Number(form.total_amount) || 0
+      const pendingAmt = totalAmount - initialAmt
       
       const { data: newCustArray, error: insertError } = await supabase.from('customers').insert({ 
         name: form.name, 
@@ -146,10 +156,10 @@ export default function Customers() {
         status:'pending', 
         since: form.since,
         type: formType,
-        total_amount: totalAmt,
+        total_amount: totalAmount,
         initial_amount: initialAmt,
         purifier_model_id: form.purifier_model_id || null,
-        branch: form.branch || 'branch_1'
+        branch: form.branch || inventoryLocation
       }).select()
       
       if (insertError) {
@@ -165,18 +175,22 @@ export default function Customers() {
         return
       }
       
-      if (totalAmt > 0) {
-        const typeLabel = formType === 'installation' ? 'Installation' : 'Service';
-        const sparesInfo = selectedSpares.length > 0 ? `${typeLabel}: ${selectedSpares.map(s => `${s.name} (x${s.qty})`).join(', ')}` : typeLabel;
+      if (totalAmount > 0) {
+        const typeLabel = formType === 'installation' ? 'Installation' : 'Service'
+        const sparesInfo = selectedSpares.length > 0
+          ? `${typeLabel}: ${selectedSpares.map(s => `${s.name} (x${s.qty})`).join(', ')}`
+          : typeLabel
+        
         const { error: serviceError } = await supabase.from('service_calls').insert({
           customer_id: newCust.id,
           call_datetime: new Date().toISOString(),
-          total_amount: totalAmt,
+          total_amount: totalAmount,
           received_amount: initialAmt,
           pending_amount: pendingAmt,
           status: pendingAmt > 0 ? 'pending' : 'complete',
           payment_mode: 'CASH',
-          spares_replaced: sparesInfo
+          spares_replaced: sparesInfo,
+          branch: form.branch || inventoryLocation
         })
         
         if (serviceError) {
@@ -184,16 +198,68 @@ export default function Customers() {
         }
       }
       
+      // Reduce inventory for selected spares
+      if (selectedSpares.length > 0) {
+        for (const spare of selectedSpares) {
+          // Get the current stock item
+          const { data: stockItem } = await supabase
+            .from('stock')
+            .select('*')
+            .eq('id', spare.id)
+            .eq('business', activeTab)
+            .eq('branch', form.branch || inventoryLocation)
+            .single()
+          
+          if (stockItem) {
+            const before = stockItem.qty
+            const after = before - spare.qty
+            
+            // Update stock quantity
+            await supabase
+              .from('stock')
+              .update({ 
+                qty: after, 
+                last_updated_by: user.name, 
+                last_updated_at: new Date().toISOString() 
+              })
+              .eq('id', spare.id)
+            
+            // Log stock movement
+            await supabase
+              .from('stock_movements')
+              .insert({
+                stock_id: spare.id,
+                stock_name: spare.name,
+                business: activeTab,
+                branch: form.branch || inventoryLocation,
+                type: 'dispatch',
+                qty_change: -spare.qty,
+                qty_before: before,
+                qty_after: after,
+                selling_price: stockItem.selling_price,
+                note: `Used for new customer: ${form.name}`,
+                by_name: user.name,
+                by_role: user.role
+              })
+            
+            // Log action
+            await logAction(user, 'stock', `Reduced ${spare.qty} units of ${spare.name} for customer "${form.name}" [${activeTab.toUpperCase()}] [${form.branch === 'head_office' ? 'Head Office' : 'Branch 1'}]`, form.branch || inventoryLocation)
+          }
+        }
+      }
+      
       await supabase.from('update_log').insert({
         by_user_id: user.id, by_name: user.name, by_role: user.role,
-        category: 'customer', description: `New ${activeTab.toUpperCase()} customer added: ${form.name} (ID: ${form.customer_id || 'auto-generated'})`
+        category: 'customer', 
+        description: `New ${activeTab.toUpperCase()} customer added: ${form.name} (ID: ${form.customer_id || 'auto-generated'})`,
+        branch: form.branch || inventoryLocation
       })
       
       setAddModal(false)
       setSelectedCategory('')
       setCategorySearch('')
       setSelectedSpares([])
-      setForm({ name:'', mobile:'', address:'', area:'', customer_id:'', business_type:activeTab, source:'offline', since: new Date().toISOString().split('T')[0], mention:'', total_amount:'', initial_amount:'', pending_amount:'', type:'installation', branch: inventoryLocation })
+      setForm({ name:'', mobile:'', address:'', area:'', customer_id:'', business_type:activeTab, source:'offline', since: new Date().toISOString().split('T')[0], mention:'', total_amount:'', initial_amount:'', pending_amount:'', type:'installation', branch: branchFilter === 'all' ? 'branch_1' : branchFilter })
       alert(`Customer "${form.name}" added successfully!`)
       load()
     } catch (err) {
@@ -353,11 +419,14 @@ export default function Customers() {
     .filter(c => {
       const searchTerm = search.toLowerCase().trim()
       if (!searchTerm) return true
-      return (
+      
+      // Search in customer name, mobile, ID
+      const inCustomer = (
         c.name.toLowerCase().includes(searchTerm) || 
         (c.mobile && c.mobile.toLowerCase().includes(searchTerm)) || 
         (c.customer_id && String(c.customer_id).toLowerCase().includes(searchTerm))
       )
+      return inCustomer
     })
     .filter(c => {
       if (!filterFromDate && !filterToDate) return true
@@ -418,12 +487,16 @@ export default function Customers() {
         <div className="flex items-center gap-3">
           <h1 className="page-title mb-0">Customers</h1>
           <div className="flex rounded-lg overflow-hidden border border-gray-200 text-xs">
-            <button onClick={()=>setInventoryLocation('head_office')}
-              className={`px-4 py-1.5 font-medium transition-colors ${inventoryLocation==='head_office'?'bg-purple-500 text-white':'bg-white text-gray-500 hover:bg-gray-50'}`}>
+            <button onClick={()=>setBranchFilter('all')}
+              className={`px-4 py-1.5 font-medium transition-colors ${branchFilter==='all'?'bg-blue-500 text-white':'bg-white text-gray-500 hover:bg-gray-50'}`}>
+              👥 All Customers
+            </button>
+            <button onClick={()=>setBranchFilter('head_office')}
+              className={`px-4 py-1.5 font-medium transition-colors ${branchFilter==='head_office'?'bg-purple-500 text-white':'bg-white text-gray-500 hover:bg-gray-50'}`}>
               📦 Head Office
             </button>
-            <button onClick={()=>setInventoryLocation('branch_1')}
-              className={`px-4 py-1.5 font-medium transition-colors ${inventoryLocation!=='head_office'?'bg-green-500 text-white':'bg-white text-gray-500 hover:bg-gray-50'}`}>
+            <button onClick={()=>setBranchFilter('branch_1')}
+              className={`px-4 py-1.5 font-medium transition-colors ${branchFilter==='branch_1'?'bg-green-500 text-white':'bg-white text-gray-500 hover:bg-gray-50'}`}>
               🏢 Branch 1
             </button>
           </div>
@@ -452,7 +525,7 @@ export default function Customers() {
         </div>
         <div className="flex gap-2">
           <input className="input w-44" placeholder="Search name / mobile / ID..." value={search} onChange={e=>setSearch(e.target.value)} />
-          {canEdit && <button className="btn-primary btn-sm rounded-lg" onClick={()=>{setFormType('installation'); setForm({ name:'', mobile:'', address:'', area:'', customer_id:'', business_type:activeTab, source:'offline', since: new Date().toISOString().split('T')[0], mention:'', total_amount:'', initial_amount:'', pending_amount:'', purifier_model_id:'', type:'installation', branch: inventoryLocation }); setSelectedCategory(''); setCategorySearch(''); setSelectedSpares([]); setAddModal(true)}}>+ Add customer</button>}
+          {canEdit && <button className="btn-primary btn-sm rounded-lg" onClick={()=>{setFormType('installation'); setForm({ name:'', mobile:'', address:'', area:'', customer_id:'', business_type:activeTab, source:'offline', since: new Date().toISOString().split('T')[0], mention:'', total_amount:'', initial_amount:'', pending_amount:'', purifier_model_id:'', type:'installation', branch: branchFilter === 'all' ? 'branch_1' : branchFilter }); setSelectedCategory(''); setCategorySearch(''); setSelectedSpares([]); setAddModal(true)}}>+ Add customer</button>}
         </div>
       </div>
 
@@ -546,6 +619,7 @@ export default function Customers() {
           <option value="status">Status</option>
           <option value="pending">Pending Amount</option>
           <option value="last_service">Last Service</option>
+          <option value="products">Products Purchased</option>
         </select>
         
         <button
@@ -565,7 +639,7 @@ export default function Customers() {
       <div className="hidden md:block bg-white border border-gray-100 rounded-xl overflow-hidden overflow-x-auto">
         <table className="w-full text-xs min-w-max">
           <thead><tr>
-            <th className="th">Customer ID</th><th className="th">Name</th><th className="th">Since</th><th className="th">Mobile</th><th className="th">Area</th><th className="th">Address</th><th className="th">Type</th><th className="th">Components/Services</th><th className="th">Source</th>
+            <th className="th">Customer ID</th><th className="th">Name</th><th className="th">Since</th><th className="th">Mobile</th><th className="th">Area</th><th className="th">Address</th><th className="th">Type</th><th className="th">Purchased Products</th><th className="th">Components/Services</th><th className="th">Source</th>
             <th className="th">Last service</th><th className="th">Follow-up</th>
             <th className="th">Pending ₹</th><th className="th">Status</th><th className="th"></th>
           </tr></thead>
@@ -591,6 +665,7 @@ export default function Customers() {
                   <td className="td">{c.area}</td>
                   <td className="td">{c.address}</td>
                   <td className="td"><span className={`badge ${c.type==='installation'?'bg-purple-100 text-purple-700 border border-purple-200':'bg-green-100 text-green-700 border border-green-200'}`}>{c.type==='installation'?'📦 Installation':'🔧 Service'}</span></td>
+
                   <td className="td text-xs space-y-1">
                     {(c.service_calls||[]).length > 0 ? (
                       <div className="space-y-1">
@@ -789,7 +864,7 @@ export default function Customers() {
               <div className="col-span-2"><label className="label">Address</label><input className="input" value={form.address} onChange={e=>setForm(f=>({...f,address:e.target.value}))}/></div>
             </div>
 
-            {/* Installation: Purifier Model & Components */}
+
             {formType === 'installation' && (
               <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 space-y-3">
                 <div className="font-medium text-blue-900 text-sm">📦 Select Spare Parts from Inventory (with quantities)</div>
@@ -1455,6 +1530,8 @@ export default function Customers() {
           </ModalFooter>
         </Modal>
       )}
+
+
     </div>
   )
 }

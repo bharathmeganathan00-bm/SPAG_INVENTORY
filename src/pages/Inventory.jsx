@@ -15,6 +15,7 @@ export default function Inventory() {
   const [addModal, setAddModal] = useState(false)
   const [receiveModal, setReceive] = useState(null)
   const [useModal, setUseModal] = useState(null)
+  const [reduceCustomerModal, setReduceCustomer] = useState(null)
   const [editingCell, setEditingCell] = useState(null) // {id, field}
   const cellRef = useRef(null)
   const isMgr   = user.role === 'manager'
@@ -25,6 +26,9 @@ export default function Inventory() {
   const [rcvNote, setRcvNote] = useState('')
   const [useQty, setUseQty] = useState(1)
   const [useNote, setUseNote] = useState('')
+  const [custQty, setCustQty] = useState(1)
+  const [custName, setCustName] = useState('')
+  const [custNote, setCustNote] = useState('')
 
   useEffect(() => { load() }, [business, inventoryLocation])
 
@@ -59,7 +63,7 @@ export default function Inventory() {
     if (String(oldVal) === String(value)) { setEditingCell(null); return }
     const upd = { [field]: field.includes('price')||field==='qty'||field==='min_qty' ? Number(value) : value, last_updated_by: user.name, last_updated_at: new Date().toISOString() }
     await supabase.from('stock').update(upd).eq('id', id)
-    await logAction(user, 'stock', `${item.name} [${business.toUpperCase()}] — ${field} changed: ${oldVal} → ${value}`)
+    await logAction(user, 'stock', `${item.name} [${business.toUpperCase()}] — ${field} changed: ${oldVal} → ${value}`, inventoryLocation)
     setEditingCell(null)
     load()
   }
@@ -68,14 +72,14 @@ export default function Inventory() {
     const finalCategory = form.category === 'Other' ? customCategory : form.category
     const locationLabel = inventoryLocation === 'head_office' ? 'HEAD OFFICE' : 'BRANCH 1'
     await supabase.from('stock').insert({ ...form, category: finalCategory, business, branch: inventoryLocation, last_updated_by: user.name, last_updated_at: new Date().toISOString() })
-    await logAction(user, 'stock', `New item added [${business.toUpperCase()}] [${locationLabel}]: ${form.name}`)
+    await logAction(user, 'stock', `New item added [${business.toUpperCase()}] [${locationLabel}]: ${form.name}`, inventoryLocation)
     setAddModal(false); setForm({ name:'', category:'', qty:0, min_qty:5, landing_price:0, purchase_price:0, selling_price:0, notes:'' }); setCustomCategory(''); load()
   }
 
   async function deleteItem(id, name) {
     if (!confirm(`Delete "${name}"? This cannot be undone.`)) return
     await supabase.from('stock').delete().eq('id', id)
-    await logAction(user, 'stock', `Item deleted [${business.toUpperCase()}]: ${name}`)
+    await logAction(user, 'stock', `Item deleted [${business.toUpperCase()}]: ${name}`, inventoryLocation)
     load()
   }
 
@@ -86,7 +90,7 @@ export default function Inventory() {
     const locationLabel = inventoryLocation === 'head_office' ? 'HEAD OFFICE' : 'BRANCH 1'
     await supabase.from('stock').update({ qty: after, last_updated_by: user.name, last_updated_at: new Date().toISOString() }).eq('id', receiveModal.id)
     await supabase.from('stock_movements').insert({ stock_id: receiveModal.id, stock_name: item.name, business, branch: inventoryLocation, type:'receive', qty_change: Number(rcvQty), qty_before: before, qty_after: after, selling_price: item.selling_price, note: rcvNote, by_name: user.name, by_role: user.role })
-    await logAction(user, 'stock', `Received +${rcvQty} units of ${item.name} [${business.toUpperCase()}] [${locationLabel}]${rcvNote ? ' — '+rcvNote : ''}`)
+    await logAction(user, 'stock', `Received +${rcvQty} units of ${item.name} [${business.toUpperCase()}] [${locationLabel}]${rcvNote ? ' — '+rcvNote : ''}`, inventoryLocation)
     setReceive(null); setRcvQty(1); setRcvNote(''); load()
   }
 
@@ -98,8 +102,26 @@ export default function Inventory() {
     const locationLabel = inventoryLocation === 'head_office' ? 'HEAD OFFICE' : 'BRANCH 1'
     await supabase.from('stock').update({ qty: after, last_updated_by: user.name, last_updated_at: new Date().toISOString() }).eq('id', useModal.id)
     await supabase.from('stock_movements').insert({ stock_id: useModal.id, stock_name: item.name, business, branch: inventoryLocation, type:'use', qty_change: -Number(useQty), qty_before: before, qty_after: after, selling_price: item.selling_price, note: useNote, by_name: user.name, by_role: user.role })
-    await logAction(user, 'stock', `Used ${useQty} units of ${item.name} [${business.toUpperCase()}] [${locationLabel}]${useNote ? ' — '+useNote : ''}`)
+    await logAction(user, 'stock', `Used ${useQty} units of ${item.name} [${business.toUpperCase()}] [${locationLabel}]${useNote ? ' — '+useNote : ''}`, inventoryLocation)
     setUseModal(null); setUseQty(1); setUseNote(''); load()
+  }
+
+  async function reduceStockForCustomer() {
+    if (!reduceCustomerModal || !custName) {
+      alert('Please enter customer name')
+      return
+    }
+    const item = items.find(x=>x.id===reduceCustomerModal.id)
+    if (!item) return
+    if (item.qty < Number(custQty)) { alert('Not enough stock'); return }
+    const before = item.qty, after = before - Number(custQty)
+    const locationLabel = inventoryLocation === 'head_office' ? 'HEAD OFFICE' : 'BRANCH 1'
+    const note = `Sold to customer: ${custName}${custNote ? ' - ' + custNote : ''}`
+    
+    await supabase.from('stock').update({ qty: after, last_updated_by: user.name, last_updated_at: new Date().toISOString() }).eq('id', reduceCustomerModal.id)
+    await supabase.from('stock_movements').insert({ stock_id: reduceCustomerModal.id, stock_name: item.name, business, branch: inventoryLocation, type:'dispatch', qty_change: -Number(custQty), qty_before: before, qty_after: after, selling_price: item.selling_price, note: note, by_name: user.name, by_role: user.role })
+    await logAction(user, 'stock', `Reduced ${custQty} units of ${item.name} for customer "${custName}" [${business.toUpperCase()}] [${locationLabel}]${custNote ? ' — '+custNote : ''}`, inventoryLocation)
+    setReduceCustomer(null); setCustQty(1); setCustName(''); setCustNote(''); load()
   }
 
   const isB2C = business === 'b2c'
@@ -301,6 +323,7 @@ export default function Inventory() {
                       <div className="flex gap-1">
                         {isMgr && <button className="btn btn-sm" onClick={()=>setReceive({id:s.id,name:s.name})}>+Recv</button>}
                         {isMgr && <button className="btn btn-sm" onClick={()=>setUseModal({id:s.id,name:s.name})} disabled={s.qty===0}>Use</button>}
+                        {isMgr && <button className="btn btn-sm bg-blue-50 text-blue-600 border-blue-200 hover:bg-blue-100" onClick={()=>{setReduceCustomer({id:s.id,name:s.name}); setCustQty(1); setCustName(''); setCustNote('')}} disabled={s.qty===0}>📦Cust</button>}
                         {isMgr && <button className="btn btn-sm text-red-500 border-red-200" onClick={()=>deleteItem(s.id,s.name)}>Del</button>}
                       </div>
                     </td>
@@ -445,6 +468,23 @@ export default function Inventory() {
           </ModalFooter>
         </Modal>
       )}
+
+      {/* Reduce stock for customer */}
+      {reduceCustomerModal && (
+        <Modal title={`Reduce stock for customer: ${reduceCustomerModal.name}`} onClose={()=>setReduceCustomer(null)} size="sm">
+          <div className="space-y-3">
+            <div><label className="label font-medium">Customer Name *</label><input className="input" placeholder="Customer name" value={custName} onChange={e=>setCustName(e.target.value)} autoFocus/></div>
+            <div><label className="label">Quantity to reduce</label><input type="number" className="input" min={1} value={custQty} onChange={e=>setCustQty(e.target.value)}/></div>
+            <div><label className="label">Note (optional)</label><input className="input" placeholder="Invoice ref, order details…" value={custNote} onChange={e=>setCustNote(e.target.value)}/></div>
+            <div className="bg-blue-50 text-blue-700 text-xs p-2 rounded">✓ Stock will be reduced and logged as dispatch/customer purchase</div>
+          </div>
+          <ModalFooter>
+            <button className="btn" onClick={()=>setReduceCustomer(null)}>Cancel</button>
+            <button className="btn-primary rounded-lg px-4 py-1.5 text-sm" onClick={reduceStockForCustomer}>Confirm reduction</button>
+          </ModalFooter>
+        </Modal>
+      )}
     </div>
   )
 }
+
