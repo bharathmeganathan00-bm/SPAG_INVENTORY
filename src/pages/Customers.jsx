@@ -295,14 +295,50 @@ export default function Customers() {
 
   async function editCustomer() {
     if (!editModal || !editModal.name || !editModal.mobile) return
-    const { id, ...updates } = editModal
-    await supabase.from('customers').update(updates).eq('id', id)
-    await supabase.from('update_log').insert({
-      by_user_id: user.id, by_name: user.name, by_role: user.role,
-      category: 'customer', description: `Customer updated: ${editModal.name} (ID: ${editModal.customer_id || 'auto-generated'})`
-    })
-    setEditModal(null)
-    load()
+    try {
+      // Only include valid customer table columns - exclude computed/related fields
+      const { id, purifier_model_name, purifiers, service_calls, pending_amount, total_amount, initial_amount, mention, ...updates } = editModal
+      
+      const { error: updateError } = await supabase.from('customers').update(updates).eq('id', id)
+      
+      if (updateError) {
+        // Check if it's a unique constraint error for customer_id
+        if (updateError.message.includes('customer_id') || updateError.message.includes('unique constraint')) {
+          alert('Error: This Customer ID already exists. Please use a unique Customer ID.')
+        } else {
+          alert('Error updating customer: ' + updateError.message)
+        }
+        console.error('Update error:', updateError)
+        return
+      }
+      
+      // If amounts were edited, update the first service call record
+      if (service_calls && service_calls.length > 0 && (total_amount || initial_amount)) {
+        const firstCall = service_calls[0]
+        const newTotal = Number(total_amount) || Number(firstCall.total_amount) || 0
+        const newInitial = Number(initial_amount) || Number(firstCall.received_amount) || 0
+        const newPending = Math.max(0, newTotal - newInitial)
+        
+        await supabase.from('service_calls').update({
+          total_amount: newTotal,
+          received_amount: newInitial,
+          pending_amount: newPending,
+          status: newPending === 0 ? 'complete' : 'pending'
+        }).eq('id', firstCall.id)
+      }
+      
+      await supabase.from('update_log').insert({
+        by_user_id: user.id, by_name: user.name, by_role: user.role,
+        category: 'customer', description: `Customer updated: ${editModal.name} (ID: ${editModal.customer_id || 'auto-generated'})`
+      })
+      
+      alert('Customer updated successfully!')
+      setEditModal(null)
+      load()
+    } catch (err) {
+      alert('Error: ' + err.message)
+      console.error('Edit customer error:', err)
+    }
   }
 
   async function deleteCustomer(id, name) {

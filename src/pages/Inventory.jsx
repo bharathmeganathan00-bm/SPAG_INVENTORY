@@ -44,6 +44,7 @@ export default function Inventory() {
   }
 
   const categories = [...new Set(items.map(i=>i.category))].sort()
+  const canEdit = user.role === 'admin' || user.role === 'manager'
 
   const filtered = items.filter(s => {
     const matchSearch = s.name.toLowerCase().includes(search.toLowerCase())
@@ -244,8 +245,8 @@ export default function Inventory() {
           <option value="out">Out of stock</option>
         </select>
         <div className="ml-auto flex gap-2">
-          {isMgr && <button className="btn-primary btn-sm rounded-lg" onClick={()=>setAddModal(true)}>+ Add item</button>}
-          <span className="text-xs text-gray-400 self-center">{isMgr ? 'Click any cell to edit (Manager only)' : 'View only'}</span>
+          {canEdit && <button className="btn-primary btn-sm rounded-lg" onClick={()=>setAddModal(true)}>+ Add item</button>}
+          <span className="text-xs text-gray-400 self-center">{canEdit ? 'Click any cell to edit' : 'View only'}</span>
         </div>
       </div>
       <p className="text-xs text-gray-400 mb-3 sm:mb-0">Click any cell (desktop) to edit</p>
@@ -261,8 +262,8 @@ export default function Inventory() {
                 <th className="th">Category</th>
                 <th className="th">Qty</th>
                 <th className="th">Min qty</th>
-                {/* LP PP SP: ONLY for manager — not rendered at all for admin/tech */}
-                {isMgr && <><th className="th text-orange-600">LP ₹</th><th className="th text-green-700">PP ₹</th><th className="th text-blue-700">SP ₹</th></>}
+                {/* LP PP SP: for manager and admin */}
+                {canEdit && <><th className="th text-orange-600">LP ₹</th><th className="th text-green-700">PP ₹</th><th className="th text-blue-700">SP ₹</th></>}
                 <th className="th">Status</th>
                 <th className="th">Notes</th>
                 <th className="th">Last updated</th>
@@ -279,19 +280,19 @@ export default function Inventory() {
                   <tr key={s.id} className="hover:bg-gray-50">
                     <td className="td text-gray-400">{i+1}</td>
                     <td className="td font-medium min-w-[130px]">
-                      <EditableCell item={s} field="name" canEdit={isMgr}/>
+                      <EditableCell item={s} field="name" canEdit={canEdit}/>
                     </td>
                     <td className="td min-w-[100px]">
-                      <EditableCell item={s} field="category" canEdit={isMgr}/>
+                      <EditableCell item={s} field="category" canEdit={canEdit}/>
                     </td>
                     <td className="td text-center font-medium">
-                      <EditableCell item={s} field="qty" type="number" canEdit={isMgr}/>
+                      <EditableCell item={s} field="qty" type="number" canEdit={canEdit}/>
                     </td>
                     <td className="td text-center">
-                      <EditableCell item={s} field="min_qty" type="number" canEdit={isMgr}/>
+                      <EditableCell item={s} field="min_qty" type="number" canEdit={canEdit}/>
                     </td>
-                    {/* LP PP SP — manager only, completely not rendered otherwise */}
-                    {isMgr && (
+                    {/* LP PP SP — manager and admin */}
+                    {canEdit && (
                       <>
                         <td className="td text-orange-700 font-medium">
                           <EditableCell item={s} field="landing_price" type="number" canEdit={true}/>
@@ -313,7 +314,7 @@ export default function Inventory() {
                       </div>
                     </td>
                     <td className="td min-w-[120px]">
-                      <EditableCell item={s} field="notes" canEdit={isMgr}/>
+                      <EditableCell item={s} field="notes" canEdit={canEdit}/>
                     </td>
                     <td className="td text-gray-400 whitespace-nowrap">
                       <div>{s.last_updated_by||'—'}</div>
@@ -321,10 +322,10 @@ export default function Inventory() {
                     </td>
                     <td className="td whitespace-nowrap">
                       <div className="flex gap-1">
-                        {isMgr && <button className="btn btn-sm" onClick={()=>setReceive({id:s.id,name:s.name})}>+Recv</button>}
-                        {isMgr && <button className="btn btn-sm" onClick={()=>setUseModal({id:s.id,name:s.name})} disabled={s.qty===0}>Use</button>}
-                        {isMgr && <button className="btn btn-sm bg-blue-50 text-blue-600 border-blue-200 hover:bg-blue-100" onClick={()=>{setReduceCustomer({id:s.id,name:s.name}); setCustQty(1); setCustName(''); setCustNote('')}} disabled={s.qty===0}>📦Cust</button>}
-                        {isMgr && <button className="btn btn-sm text-red-500 border-red-200" onClick={()=>deleteItem(s.id,s.name)}>Del</button>}
+                        {canEdit && <button className="btn btn-sm" onClick={()=>setReceive({id:s.id,name:s.name})}>+Recv</button>}
+                        {canEdit && <button className="btn btn-sm" onClick={()=>setUseModal({id:s.id,name:s.name})} disabled={s.qty===0}>Use</button>}
+                        {canEdit && <button className="btn btn-sm bg-blue-50 text-blue-600 border-blue-200 hover:bg-blue-100" onClick={()=>{setReduceCustomer({id:s.id,name:s.name}); setCustQty(1); setCustName(''); setCustNote('')}} disabled={s.qty===0}>📦Cust</button>}
+                        {canEdit && <button className="btn btn-sm text-red-500 border-red-200" onClick={()=>deleteItem(s.id,s.name)}>Del</button>}
                       </div>
                     </td>
                   </tr>
@@ -369,8 +370,8 @@ export default function Inventory() {
                   </div>
                 </div>
 
-                {/* Prices - Manager only */}
-                {isMgr && (
+                {/* Prices - Manager and Admin */}
+                {canEdit && (
                   <div className="grid grid-cols-3 gap-2 mb-2 pb-2 border-b border-gray-200 text-xs">
                     <div>
                       <p className="text-gray-600">LP</p>
@@ -398,7 +399,7 @@ export default function Inventory() {
                       <button className="text-xs bg-orange-50 text-orange-700 border border-orange-200 rounded px-2.5 py-1 hover:bg-orange-100 font-medium" onClick={()=>setUseModal(s)}>Use</button>
                     </>
                   )}
-                  {isMgr && (
+                  {canEdit && (
                     <>
                       <button className="text-xs bg-blue-50 text-blue-700 border border-blue-200 rounded px-2.5 py-1 hover:bg-blue-100" onClick={()=>setEditingCell({id:s.id,field:'name'})}>Edit</button>
                       <button className="text-xs bg-red-50 text-red-700 border border-red-200 rounded px-2.5 py-1 hover:bg-red-100" onClick={()=>deleteItem(s.id, s.name)}>Delete</button>
@@ -411,8 +412,8 @@ export default function Inventory() {
         )}
       </div>
 
-      {/* Add item modal — manager only */}
-      {addModal && isMgr && (
+      {/* Add item modal — manager and admin */}
+      {addModal && canEdit && (
         <Modal title={`Add new ${business.toUpperCase()} item [${isHeadOffice ? 'Head Office' : 'Branch 1'}]`} onClose={()=>{setAddModal(false); setForm({ name:'', category:'', qty:0, min_qty:5, landing_price:0, purchase_price:0, selling_price:0, notes:'' }); setCustomCategory('')}} size="lg">
           <div className="grid grid-cols-2 gap-3">
             <div className="col-span-2"><label className="label">Item name</label><input className="input" value={form.name} onChange={e=>setForm(f=>({...f,name:e.target.value}))}/></div>
