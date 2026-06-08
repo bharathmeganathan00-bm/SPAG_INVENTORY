@@ -59,17 +59,20 @@ export default function Jobs() {
   async function saveJob() {
     if (!form.customer_name.trim()) return
     const t = techs.find(t=>t.id===form.assigned_to)
-    const totalMinutes = parseInt(form.working_hours)*60 + parseInt(form.working_minutes)
+    const hours = parseInt(form.working_hours) || 0
+    const minutes = parseInt(form.working_minutes) || 0
+    const totalMinutes = hours * 60 + minutes
+    if (totalMinutes === 0) { alert('Please set working hours'); return }
     const payload = {
       customer_name: form.customer_name,
       customer_location: form.customer_location,
-      zone_id: form.zone_id,
-      assigned_to: form.assigned_to,
+      zone_id: form.zone_id || null,
+      assigned_to: form.assigned_to || null,
       assigned_to_name: t?.name||'',
       service_type: form.service_type,
-      working_hours_allowed: totalMinutes,
+      working_hours_allowed: parseFloat((totalMinutes / 60).toFixed(1)),
       long_distance: form.long_distance,
-      extra_hours_approved: form.extra_hours_approved,
+      extra_hours_approved: parseFloat(form.extra_hours_approved) || 0,
       notes: form.notes,
       created_by: user.name,
       status:'pending'
@@ -200,7 +203,7 @@ export default function Jobs() {
                 </div>
                 <div>
                   <p className="text-gray-600">Hours</p>
-                  <p className="font-medium text-gray-800">{j.working_hours}h {j.working_minutes}m</p>
+                  <p className="font-medium text-gray-800">{j.working_hours_allowed ? `${Math.floor(j.working_hours_allowed)}h ${Math.round((j.working_hours_allowed % 1) * 60)}m` : '—'}</p>
                 </div>
               </div>
 

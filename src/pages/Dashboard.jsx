@@ -263,7 +263,7 @@ export default function Dashboard() {
       {!isTech && totalPendingAmount > 0 && (
         <div className="bg-red-50 border border-red-200 rounded-xl p-4 flex items-stretch justify-between gap-4 mt-3">
           <div className="flex-1">
-            <div className="font-medium text-red-900">₹{fmtM(totalPendingAmount)} pending</div>
+            <div className="font-medium text-red-900">{fmtM(totalPendingAmount)} pending</div>
             <div className="text-xs text-red-700 mt-1">From <span className="font-medium">{pendingCustomers.length} customer{pendingCustomers.length>1?'s':''}</span></div>
             <button className="btn btn-sm border-red-300 text-red-600 mt-2" onClick={()=>navigate('/emi')}>View all →</button>
           </div>
@@ -276,7 +276,7 @@ export default function Dashboard() {
                     <div className="font-medium text-gray-800">{c.name}</div>
                     <div className="text-gray-500 text-xs">{c.days_pending} days</div>
                   </div>
-                  <div className="text-red-600 font-medium">₹{fmtM(c.pending_amount)}</div>
+                  <div className="text-red-600 font-medium">{fmtM(c.pending_amount)}</div>
                 </div>
               ))}
             </div>
@@ -311,7 +311,7 @@ export default function Dashboard() {
 
       {/* Pending customers modal */}
       {showPendingModal && (
-        <Modal title={`Pending Payments - ₹${fmtM(totalPendingAmount)}`} onClose={()=>setShowPendingModal(false)} size="lg">
+        <Modal title={`Pending Payments - ${fmtM(totalPendingAmount)}`} onClose={()=>setShowPendingModal(false)} size="lg">
           <div className="bg-white border border-gray-100 rounded-xl overflow-hidden overflow-x-auto">
             <table className="w-full text-xs min-w-max">
               <thead>
@@ -319,7 +319,7 @@ export default function Dashboard() {
                   <th className="th">Name</th>
                   <th className="th">Mobile</th>
                   <th className="th">Area</th>
-                  <th className="th">Pending ₹</th>
+                  <th className="th">Pending</th>
                   <th className="th">Days pending</th>
                   <th className="th">Oldest date</th>
                   <th className="th">Calls</th>
