@@ -182,37 +182,33 @@ export default function TechTracker() {
     const job = completeModal
     const now = new Date().toISOString()
     const totalMins = job.start_time ? Math.round((new Date(now)-new Date(job.start_time))/60000) : 0
-    const report = { ...compForm, submitted_at: now, submitted_by: user.name }
+    
+    // Build service report summary for notes
+    const reportSummary = [
+      compForm.services_done?.join(', ') ? `Services: ${compForm.services_done.join(', ')}` : null,
+      compForm.cash_collected ? `Cash: Rs.${compForm.cash_collected}` : null,
+      compForm.tds_raw_water || compForm.tds_permeate ? `TDS: ${compForm.tds_raw_water || '?'}/${compForm.tds_permeate || '?'}` : null,
+      compForm.problems_faced ? `Issues: ${compForm.problems_faced}` : null,
+    ].filter(Boolean).join(' | ')
+
+    // Only update columns that exist in jobs table
     await supabase.from('jobs').update({
       status:'completed',
       end_time: now,
       total_duration_minutes: totalMins,
-      components_installed: compForm.components_installed,
-      completion_report: report,
-      cash_collected: Number(compForm.cash_collected)||0,
-      tds_raw_water: Number(compForm.tds_raw_water)||null,
-      tds_rejection: Number(compForm.tds_rejection)||null,
-      tds_permeate: Number(compForm.tds_permeate)||null,
-      problems_faced: compForm.problems_faced,
-      spares_used: compForm.spares_used,
-      services_done: compForm.services_done,
-      pump_pressure_before: compForm.pump_pressure_before,
-      pump_pressure_after: compForm.pump_pressure_after,
-      flow_rate_before: compForm.flow_rate_before,
-      flow_rate_after: compForm.flow_rate_after,
-      spun_cleaned: compForm.spun_cleaned,
-      spun_replaced: compForm.spun_replaced,
-      tank_cleaned: compForm.tank_cleaned,
-      as_balls_added: Number(compForm.as_balls_added)||0,
-      permeate_quality: compForm.permeate_quality,
-      tech_sign_name: compForm.tech_sign_name,
-      completed_report_at: now,
+      notes: job.notes ? `${job.notes} | Report: ${reportSummary}` : `Report: ${reportSummary}`
     }).eq('id', job.id)
+    
+    // Store detailed service report in job_time_log
     await supabase.from('job_time_log').insert({
-      job_id: job.id, event:'job_completed', event_time: now,
-      by_name: user.name, by_role: user.role,
-      notes: `Services: ${compForm.services_done.join(', ')||'—'} | Cash: Rs.${compForm.cash_collected||0} | TDS in/out: ${compForm.tds_raw_water||'?'}/${compForm.tds_permeate||'?'}`
+      job_id: job.id, 
+      event:'job_completed', 
+      event_time: now,
+      by_name: user.name, 
+      by_role: user.role,
+      notes: reportSummary
     })
+    
     await logAction(user, 'job', `Job completed — ${job.customer_name} (${job.service_type}) — ${Math.floor(totalMins/60)}h ${totalMins%60}m`)
     setCompleteModal(null); setCompForm(null)
     loadAll()

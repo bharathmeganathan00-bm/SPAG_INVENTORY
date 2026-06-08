@@ -22,8 +22,17 @@ export default function Jobs() {
     service_type:'General Service', working_hours:0, working_minutes:0, long_distance:false,
     extra_hours_approved:0, notes:'' }
   const [form, setForm] = useState(blank)
+  const [tick, setTick] = useState(0)
 
-  useEffect(() => { loadAll() }, [user])
+  useEffect(() => { 
+    loadAll()
+    const timer = setInterval(() => setTick(n=>n+1), 30000)
+    return () => clearInterval(timer)
+  }, [user])
+
+  useEffect(() => { 
+    loadAll() 
+  }, [tick])
 
   async function loadAll() {
     const jQ = isTech
@@ -158,7 +167,7 @@ export default function Jobs() {
                 <td className="td font-medium">{j.assigned_to_name||'—'}</td>
                 <td className="td"><span className="badge badge-gray">{j.service_type}</span></td>
                 <td className="td">
-                  {j.working_hours_allowed ? `${Math.floor(j.working_hours_allowed/60)}h ${j.working_hours_allowed%60}m` : '—'}
+                  {j.working_hours_allowed ? `${Math.floor(j.working_hours_allowed)}h ${Math.round((j.working_hours_allowed % 1) * 60)}m` : '—'}
                   {j.long_distance && <span className="badge badge-warn ml-1">Long dist</span>}
                 </td>
                 <td className="td"><span className={`badge ${statusColor[j.status]||'badge-gray'}`}>{j.status}</span></td>
@@ -322,7 +331,7 @@ export default function Jobs() {
               <div><span className="text-gray-400">Location:</span> {detailModal.customer_location||'—'}</div>
               <div><span className="text-gray-400">Service:</span> <span className="badge badge-gray">{detailModal.service_type}</span></div>
               <div><span className="text-gray-400">Technician:</span> <strong>{detailModal.assigned_to_name||'—'}</strong></div>
-              <div><span className="text-gray-400">Hours allowed:</span> {detailModal.working_hours_allowed ? `${Math.floor(detailModal.working_hours_allowed/60)}h ${detailModal.working_hours_allowed%60}m` : '—'}</div>
+              <div><span className="text-gray-400">Hours allowed:</span> {detailModal.working_hours_allowed ? `${Math.floor(detailModal.working_hours_allowed)}h ${Math.round((detailModal.working_hours_allowed % 1) * 60)}m` : '—'}</div>
               <div><span className="text-gray-400">Status:</span> <span className={`badge ${statusColor[detailModal.status]}`}>{detailModal.status}</span></div>
               {detailModal.long_distance && <div className="col-span-2"><span className="badge badge-warn">Long distance</span> — {detailModal.extra_hours_approved}h extra approved</div>}
             </div>
