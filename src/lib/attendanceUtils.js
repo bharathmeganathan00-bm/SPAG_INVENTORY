@@ -26,6 +26,92 @@ export const checkAttendanceAlreadyMarked = async (employeeId) => {
 };
 
 /**
+ * Enrich technician records with proper user names from users table
+ * @param {array} data - Records with technician IDs
+ * @param {string} idField - Field name containing the user ID (e.g., 'technician_id')
+ * @param {string} nameField - Field name to populate with user name (e.g., 'technician_name')
+ * @returns {Promise<array>} - Enriched records with updated names
+ */
+export const enrichTechnicianNamesFromIds = async (data, idField, nameField) => {
+  try {
+    if (!data || data.length === 0) return data;
+
+    // Get unique IDs
+    const uniqueIds = [...new Set(data.map(item => item[idField]))];
+    
+    // Fetch user data
+    const { data: users, error } = await supabase
+      .from('users')
+      .select('id, user_metadata->>full_name as name, email')
+      .in('id', uniqueIds);
+
+    if (error) {
+      console.error('Error fetching user names for enrichment:', error);
+      return data; // Return original data if fetch fails
+    }
+
+    // Create user map
+    const userMap = {};
+    users?.forEach(user => {
+      userMap[user.id] = user.name || user.email || 'Unknown User';
+    });
+
+    // Enrich data
+    const enrichedData = data.map(item => ({
+      ...item,
+      [nameField]: userMap[item[idField]] || item[nameField] || 'Unknown'
+    }));
+
+    return enrichedData;
+  } catch (error) {
+    console.error('Error enriching technician names:', error);
+    return data; // Return original data if enrichment fails
+  }
+};
+
+/**
+ * Enrich attendance records with proper user names from users table
+ * @param {array} attendanceData - Attendance records
+ * @returns {Promise<array>} - Enriched attendance records with employee_name from users
+ */
+export const enrichAttendanceWithUserNames = async (attendanceData) => {
+  try {
+    if (!attendanceData || attendanceData.length === 0) return attendanceData;
+
+    // Get unique employee IDs
+    const employeeIds = [...new Set(attendanceData.map(a => a.employee_id))];
+    
+    // Fetch user data for these IDs
+    const { data: users, error } = await supabase
+      .from('users')
+      .select('id, user_metadata->>full_name as name, email')
+      .in('id', employeeIds);
+
+    if (error) {
+      console.error('Error fetching user names:', error);
+      return attendanceData; // Return original data if user fetch fails
+    }
+
+    // Create a map of user ID to name
+    const userMap = {};
+    users?.forEach(user => {
+      userMap[user.id] = user.name || user.email || 'Unknown User';
+    });
+
+    // Enrich attendance data with proper names
+    const enrichedData = attendanceData.map(record => ({
+      ...record,
+      employee_name: userMap[record.employee_id] || record.employee_name || 'Unknown'
+    }));
+
+    return enrichedData;
+  } catch (error) {
+    console.error('Error enriching attendance with user names:', error);
+    return attendanceData; // Return original data if enrichment fails
+  }
+};
+
+/**
  * Mark attendance for an employee
  * @param {string} employeeName - Employee name
  * @param {string} employeeId - Employee ID
@@ -75,7 +161,10 @@ export const getTodayAttendance = async () => {
       .order('check_in_time', { ascending: false });
 
     if (error) throw error;
-    return data || [];
+    
+    // Enrich with user names
+    const enrichedData = await enrichAttendanceWithUserNames(data || []);
+    return enrichedData;
   } catch (error) {
     console.error('Error fetching today attendance:', error);
     throw error;
@@ -99,7 +188,10 @@ export const getAttendanceByDateRange = async (startDate, endDate) => {
       .order('check_in_time', { ascending: false });
 
     if (error) throw error;
-    return data || [];
+    
+    // Enrich with user names
+    const enrichedData = await enrichAttendanceWithUserNames(data || []);
+    return enrichedData;
   } catch (error) {
     console.error('Error fetching attendance by date range:', error);
     throw error;
@@ -120,7 +212,10 @@ export const getEmployeeAttendance = async (employeeId) => {
       .order('attendance_date', { ascending: false });
 
     if (error) throw error;
-    return data || [];
+    
+    // Enrich with user names
+    const enrichedData = await enrichAttendanceWithUserNames(data || []);
+    return enrichedData;
   } catch (error) {
     console.error('Error fetching employee attendance:', error);
     throw error;
@@ -128,39 +223,47 @@ export const getEmployeeAttendance = async (employeeId) => {
 };
 
 /**
- * Format time for display
+ * Format time for display in IST (Indian Standard Time)
  * @param {string} timestamp - ISO timestamp
- * @returns {string} - Formatted time (HH:MM:SS)
+ * @returns {string} - Formatted time (HH:MM:SS) in IST
  */
 export const formatTime = (timestamp) => {
+  if (!timestamp) return '—';
   const date = new Date(timestamp);
   return date.toLocaleTimeString('en-IN', {
     hour: '2-digit',
     minute: '2-digit',
     second: '2-digit',
+    timeZone: 'Asia/Kolkata',
+    hour12: false
   });
 };
 
 /**
- * Format date for display
+ * Format date for display in IST
  * @param {string} dateString - Date string (YYYY-MM-DD)
  * @returns {string} - Formatted date
  */
 export const formatDate = (dateString) => {
+  if (!dateString) return '—';
   const date = new Date(dateString + 'T00:00:00');
   return date.toLocaleDateString('en-IN', {
     year: 'numeric',
     month: 'long',
     day: 'numeric',
+    timeZone: 'Asia/Kolkata'
   });
 };
 
 /**
- * Get today's date in YYYY-MM-DD format
- * @returns {string} - Today's date
+ * Get today's date in YYYY-MM-DD format in IST
+ * @returns {string} - Today's date in IST
  */
 export const getTodayDate = () => {
-  return new Date().toISOString().split('T')[0];
+  // Get current time in IST timezone
+  const now = new Date();
+  const istDate = new Date(now.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }));
+  return istDate.toISOString().split('T')[0];
 };
 
 // ============================================================
@@ -338,7 +441,10 @@ export const getActiveTechnicians = async () => {
       .order('start_time', { ascending: false });
 
     if (error) throw error;
-    return data || [];
+    
+    // Enrich with user names - use technician_id for enrichment
+    const enrichedData = await enrichTechnicianNamesFromIds(data || [], 'technician_id', 'technician_name');
+    return enrichedData;
   } catch (error) {
     console.error('Error fetching active technicians:', error);
     return [];
@@ -357,7 +463,10 @@ export const getCompletedAttendanceToday = async () => {
       .order('end_time', { ascending: false });
 
     if (error) throw error;
-    return data || [];
+    
+    // Enrich with user names
+    const enrichedData = await enrichTechnicianNamesFromIds(data || [], 'technician_id', 'technician_name');
+    return enrichedData;
   } catch (error) {
     console.error('Error fetching completed attendance:', error);
     return [];
@@ -404,7 +513,10 @@ export const getAttendanceByDate = async (date) => {
       .order('start_time', { ascending: false });
 
     if (error) throw error;
-    return data || [];
+    
+    // Enrich with user names
+    const enrichedData = await enrichTechnicianNamesFromIds(data || [], 'technician_id', 'technician_name');
+    return enrichedData;
   } catch (error) {
     console.error('Error fetching attendance by date:', error);
     return [];
@@ -498,6 +610,17 @@ export const calculateTotalMinutes = (startTime, endTime) => {
   const diffMins = Math.floor(diffMs / 60000);
   
   return Math.max(0, diffMins); // Ensure non-negative value
+};
+
+/**
+ * Format total minutes as decimal hours
+ * @param {number} minutes - Total minutes
+ * @returns {string} - Formatted as "X.Xh" (e.g., "1.5h" for 90 minutes)
+ */
+export const formatTotalHours = (minutes) => {
+  if (!minutes || minutes < 0) return '0h';
+  const hours = (minutes / 60).toFixed(1);
+  return `${hours}h`;
 };
 
 /**

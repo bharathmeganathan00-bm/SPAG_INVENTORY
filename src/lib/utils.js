@@ -1,8 +1,57 @@
 import { format } from 'date-fns'
 import { supabase } from './supabase'
 
-export const fmt12  = d => { if (!d) return '—'; try { return format(new Date(d),'dd MMM yy  hh:mm a') } catch { return '—' } }
-export const fmtD   = d => { if (!d) return '—'; try { return format(new Date(d),'dd MMM yy') } catch { return '—' } }
+// Helper function to format date/time in IST timezone
+const formatIST = (timestamp, dateFormat) => {
+  if (!timestamp) return null
+  const date = new Date(timestamp)
+  // Use Intl API to format in IST without offset issues
+  const istString = date.toLocaleString('en-IN', { 
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit'
+  })
+  return istString
+}
+
+export const fmt12  = d => { 
+  if (!d) return '—'
+  try { 
+    const date = new Date(d)
+    // Format: "dd MMM yy  hh:mm a" -> "15 Jun 26  02:30 PM"
+    const istString = date.toLocaleString('en-IN', { 
+      timeZone: 'Asia/Kolkata',
+      day: '2-digit',
+      month: 'short',
+      year: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: true
+    })
+    return istString
+  } catch { 
+    return '—' 
+  } 
+}
+export const fmtD   = d => { 
+  if (!d) return '—'
+  try { 
+    const date = new Date(d)
+    return date.toLocaleString('en-IN', { 
+      timeZone: 'Asia/Kolkata',
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric'
+    }) 
+  } catch { 
+    return '—' 
+  } 
+}
 export const fmtM   = n => '₹' + Number(Math.round(Number(n)||0)).toLocaleString('en-IN')
 export const fmtNum = n => Number(Math.round(Number(n)||0)).toLocaleString('en-IN')
 

@@ -490,10 +490,6 @@ export default function ServiceCalls() {
               <option value="inline_set">Inline Set</option>
               <option value="membrane">Membrane</option>
             </select>
-
-            <button className="btn btn-sm col-span-2 md:col-span-1" onClick={() => { setSearchTerm(''); setFilter('all'); setColorFilter('all'); setServiceTypeFilter('all'); setStatFilter('all'); }}>
-              Clear
-            </button>
           </div>
         </div>
       </div>

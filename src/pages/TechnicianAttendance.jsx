@@ -13,6 +13,7 @@ import {
   formatTime,
   formatDate,
   formatDuration,
+  formatTotalHours,
   getTodayDate,
 } from '../lib/attendanceUtils.js';
 
@@ -507,17 +508,26 @@ const TechnicianAttendance = ({ technicianId, technicianName, branch = 'HEAD_OFF
                       >
                         <div className="flex justify-between items-start">
                           <div>
-                            <p className="font-bold text-gray-800 mb-2">✅ Session {index + 1}</p>
-                            <div className="text-sm space-y-1">
-                              <p className="text-gray-700">📅 {formatDate(session.attendance_date)}</p>
-                              <p className="text-gray-700">
-                                ⏰ {formatTime(session.start_time)} → {formatTime(session.end_time)}
-                              </p>
+                            <p className="font-bold text-gray-800 mb-3">✅ Session {index + 1}</p>
+                            <div className="text-sm space-y-2 grid md:grid-cols-2 gap-4">
+                              <div>
+                                <p className="text-gray-600 font-semibold">Check-in Time</p>
+                                <p className="text-gray-800 font-mono text-lg">{formatTime(session.start_time)}</p>
+                              </div>
+                              <div>
+                                <p className="text-gray-600 font-semibold">Check-out Time</p>
+                                <p className="text-gray-800 font-mono text-lg">{formatTime(session.end_time)}</p>
+                              </div>
+                              <div className="col-span-2">
+                                <p className="text-gray-600 font-semibold">📅 Date</p>
+                                <p className="text-gray-800">{formatDate(session.attendance_date)}</p>
+                              </div>
                             </div>
                           </div>
-                          <div className="text-right">
-                            <p className="text-3xl font-bold text-green-600">{formatDuration(session.total_minutes)}</p>
-                            <p className="text-xs text-gray-600">Total Time</p>
+                          <div className="text-right bg-green-100 px-4 py-3 rounded-lg border-2 border-green-400">
+                            <p className="text-2xl font-bold text-green-700">{formatTotalHours(session.total_minutes)}</p>
+                            <p className="text-xs text-green-600 font-semibold mt-1">Total Hours</p>
+                            <p className="text-xs text-gray-600 mt-2">{formatDuration(session.total_minutes)}</p>
                           </div>
                         </div>
                       </div>

@@ -28,7 +28,7 @@ export default function LeavePermission() {
   const isAdmin = user?.role === 'admin'
   const isManager = user?.role === 'manager'
   const canSubmitRequest = user?.role === 'technician' || user?.role === 'admin'
-  const canApprove = user?.role === 'manager'
+  const canApprove = user?.role === 'manager' || user?.role === 'admin'
 
   useEffect(() => {
     loadRequests()

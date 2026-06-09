@@ -22,6 +22,7 @@ import ServiceCalls from './pages/ServicesCall'
 import Attendance from './pages/Attendance'
 import QRScanner from './pages/QRScanner'
 import AttendanceTracker from './pages/AttendanceTracker'
+import AttendanceDashboard from './pages/AttendanceDashboard'
 import LeavePermission from './pages/LeavePermission'
 
 function Protected({ children, roles }) {
@@ -62,6 +63,8 @@ function AppRoutes() {
         <Route path="servicecalls" element={<Protected roles={['admin','manager']}><ServiceCalls /></Protected>} />
         {/* Attendance tracking route - requires authentication */}
         <Route path="attendance-tracker" element={<Protected roles={['admin','manager']}><AttendanceTracker /></Protected>} />
+        {/* Attendance Dashboard - admin can mark attendance for technicians */}
+        <Route path="attendance-dashboard" element={<Protected roles={['admin','manager']}><AttendanceDashboard /></Protected>} />
         {/* Leave & Permission - accessible to all authenticated users */}
         <Route path="leave-permission" element={<Protected><LeavePermission /></Protected>} />
       </Route>

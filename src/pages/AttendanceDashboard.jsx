@@ -1,5 +1,6 @@
 // Admin & Manager Attendance Dashboard
 import React, { useState, useEffect } from 'react';
+import { useAuth } from '../context/AuthContext.jsx';
 import Toast from '../components/Toast.jsx';
 import {
   getActiveTechnicians,
@@ -9,11 +10,14 @@ import {
   formatTime,
   formatDate,
   formatDuration,
+  formatTotalHours,
   calculateElapsedTime,
   getTodayDate,
 } from '../lib/attendanceUtils.js';
 
 const AttendanceDashboard = ({ userRole = 'admin' }) => {
+  const { user } = useAuth();
+  const actualUserRole = user?.role || userRole;
   const [view, setView] = useState('overview'); // 'overview', 'active', 'completed', 'daily'
   const [activeTechnicians, setActiveTechnicians] = useState([]);
   const [completedAttendance, setCompletedAttendance] = useState([]);
@@ -176,7 +180,7 @@ const AttendanceDashboard = ({ userRole = 'admin' }) => {
             📊 Attendance Management Dashboard
           </h1>
           <p className="text-gray-600">
-            {userRole === 'admin' ? 'System Administrator' : 'Manager'} View
+            {actualUserRole === 'admin' ? 'System Administrator' : 'Manager'} View
           </p>
         </div>
 
@@ -457,9 +461,10 @@ const AttendanceDashboard = ({ userRole = 'admin' }) => {
                       <th className="px-6 py-3 text-left text-sm font-bold text-gray-700">Technician Name</th>
                       <th className="px-6 py-3 text-left text-sm font-bold text-gray-700">ID</th>
                       <th className="px-6 py-3 text-left text-sm font-bold text-gray-700">Branch</th>
-                      <th className="px-6 py-3 text-left text-sm font-bold text-gray-700">Start Time</th>
-                      <th className="px-6 py-3 text-left text-sm font-bold text-gray-700">End Time</th>
-                      <th className="px-6 py-3 text-left text-sm font-bold text-gray-700">Total Duration</th>
+                      <th className="px-6 py-3 text-left text-sm font-bold text-gray-700">Check-in Time</th>
+                      <th className="px-6 py-3 text-left text-sm font-bold text-gray-700">Check-out Time</th>
+                      <th className="px-6 py-3 text-left text-sm font-bold text-gray-700">Total Hours</th>
+                      <th className="px-6 py-3 text-left text-sm font-bold text-gray-700">Duration</th>
                       <th className="px-6 py-3 text-left text-sm font-bold text-gray-700">Status</th>
                     </tr>
                   </thead>
@@ -481,6 +486,9 @@ const AttendanceDashboard = ({ userRole = 'admin' }) => {
                         </td>
                         <td className="px-6 py-4 text-sm font-mono text-gray-800">
                           {formatTime(record.end_time)}
+                        </td>
+                        <td className="px-6 py-4 text-sm font-bold text-blue-600 bg-blue-50 rounded">
+                          {formatTotalHours(record.total_minutes)}
                         </td>
                         <td className="px-6 py-4 text-sm font-bold text-green-600">
                           {formatDuration(record.total_minutes)}
