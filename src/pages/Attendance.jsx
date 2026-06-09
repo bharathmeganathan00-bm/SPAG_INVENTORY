@@ -244,6 +244,7 @@ const Attendance = () => {
   const fetchTodayAttendance = async () => {
     try {
       const data = await getTodayAttendance();
+      console.log('📊 Attendance data in component:', data);
       setTodayAttendance(data);
     } catch (error) {
       console.error('Error fetching attendance:', error);

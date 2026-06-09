@@ -42,13 +42,10 @@ const AttendanceTracker = () => {
   const fetchTechnicians = async () => {
     try {
       const { data, error } = await supabase
-        .from('users')
-        .select('id, user_metadata->>full_name as name, email, role')
+        .from('app_users')
+        .select('id, name, role')
         .in('role', ['admin', 'technician', 'manager'])
-        .order('user_metadata->>full_name', { ascending: true });
-
-      if (error) throw error;
-      console.log('Fetched personnel:', data);
+        .order('name', { ascending: true });
       setTechnicians(data || []);
     } catch (error) {
       console.error('Error fetching personnel:', error);
