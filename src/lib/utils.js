@@ -58,12 +58,12 @@ export const fmtNum = n => Number(Math.round(Number(n)||0)).toLocaleString('en-I
 export const CAT_COLORS = {
   stock:'#185FA5', bagstock:'#854F0B', job:'#3B6D11',
   zone:'#0F6E56', settings:'#5F5E5A', customer:'#993C1D', payment:'#6B5B95',
-  leave:'#C84B31', attendance:'#D97706'
+  leave:'#C84B31', attendance:'#D97706', enquiry:'#7C3AED'
 }
 export const CAT_LABELS = {
   stock:'Stock', bagstock:'Bag Stock', job:'Job',
   zone:'Zone', settings:'Settings', customer:'Customer', payment:'EMI Payment',
-  leave:'Leave & Permission', attendance:'Mark Attendance'
+  leave:'Leave & Permission', attendance:'Mark Attendance', enquiry:'Enquiry'
 }
 
 /** Write a permanent log entry to update_log */

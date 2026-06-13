@@ -10,6 +10,7 @@ const NAV = [
   { to:'/attendance',  label:'📍 Mark Attendance',icon:'✓', roles:['admin','manager','technician'] },
   { to:'/leave-permission', label:'📋 Leave & Permission', icon:'📅', roles:['admin','manager','technician'] },
   { to:'/inventory',   label:'Inventory',    icon:'◈', roles:['admin','manager'] },
+  { to:'/enquiry',     label:'Enquiries',    icon:'❓', roles:['admin','manager'] },
   { to:'/zones',       label:'Zones',        icon:'◎', roles:['admin','manager'] },
   { to:'/jobs',        label:'Jobs',         icon:'✎', roles:['admin','manager','technician'] },
   { to:'/tracker',     label:'Tech Tracker', icon:'⊙', roles:['admin','manager','technician'] },

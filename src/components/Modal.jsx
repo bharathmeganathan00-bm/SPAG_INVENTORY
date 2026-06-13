@@ -1,4 +1,6 @@
-export default function Modal({ title, onClose, children, size = 'md' }) {
+export default function Modal({ title, open = true, onClose, children, size = 'md' }) {
+  if (open === false) return null
+  
   const sizes = { sm:'max-w-sm', md:'max-w-lg', lg:'max-w-2xl', xl:'max-w-3xl' }
   return (
     <div className="fixed inset-0 bg-black/30 flex items-start justify-center pt-10 z-50 px-4 overflow-y-auto"

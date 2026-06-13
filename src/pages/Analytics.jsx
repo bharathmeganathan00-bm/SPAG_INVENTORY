@@ -14,6 +14,7 @@ export default function Analytics() {
   const [monthDate, setM]  = useState(new Date())
   const [movements, setMov]= useState([])
   const [onlineOrders, setOnlineOrders] = useState([])
+  const [enquiries, setEnquiries] = useState([])
   const [target, setTarget]= useState(business==='b2c'?1500000:3500000)
   const [anaShared, setShared] = useState(false)
   const isMgr = user.role === 'manager'
@@ -33,7 +34,7 @@ export default function Analytics() {
   async function loadData() {
     const start = format(startOfMonth(monthDate),'yyyy-MM-dd')
     const end   = format(endOfMonth(monthDate),'yyyy-MM-dd')+'T23:59:59'
-    const [movRes, ordersRes] = await Promise.all([
+    const [movRes, ordersRes, enquiriesRes] = await Promise.all([
       supabase.from('stock_movements')
         .select('*').eq('business', business)
         .gte('created_at', start).lte('created_at', end)
@@ -41,10 +42,15 @@ export default function Analytics() {
       supabase.from('online_orders')
         .select('*').eq('business', business)
         .gte('created_at', start).lte('created_at', end)
+        .order('created_at',{ascending:false}),
+      supabase.from('call_enquiries')
+        .select('*')
+        .gte('created_at', start).lte('created_at', end)
         .order('created_at',{ascending:false})
     ])
     setMov(movRes.data||[])
     setOnlineOrders(ordersRes.data||[])
+    setEnquiries(enquiriesRes.data||[])
   }
 
   async function toggleShare() {
@@ -268,6 +274,109 @@ export default function Analytics() {
           </div>
         </div>
       )}
+
+      {/* Enquiry Analytics */}
+      <div className="card mt-4">
+        <div className="section-title">Enquiry Analytics — {format(monthDate,"MMMM yyyy")}</div>
+        <div className="grid grid-cols-1 sm:grid-cols-6 gap-3 mb-4">
+          <div className="bg-blue-50 rounded-lg p-3">
+            <div className="text-xs text-gray-500 mb-1">Total Enquiries</div>
+            <div className="text-xl font-bold text-blue-600">{enquiries.length}</div>
+          </div>
+          <div className="bg-orange-50 rounded-lg p-3">
+            <div className="text-xs text-gray-500 mb-1">Pending</div>
+            <div className="text-xl font-bold text-orange-600">{enquiries.filter(e=>e.status==='pending').length}</div>
+          </div>
+          <div className="bg-cyan-50 rounded-lg p-3">
+            <div className="text-xs text-gray-500 mb-1">Assigned</div>
+            <div className="text-xl font-bold text-cyan-600">{enquiries.filter(e=>e.status==='assigned').length}</div>
+          </div>
+          <div className="bg-sky-50 rounded-lg p-3">
+            <div className="text-xs text-gray-500 mb-1">Follow-up</div>
+            <div className="text-xl font-bold text-sky-600">{enquiries.filter(e=>e.status==='need_to_followup').length}</div>
+          </div>
+          <div className="bg-green-50 rounded-lg p-3">
+            <div className="text-xs text-gray-500 mb-1">Completed</div>
+            <div className="text-xl font-bold text-green-600">{enquiries.filter(e=>e.status==='completed').length}</div>
+          </div>
+          <div className="bg-red-50 rounded-lg p-3">
+            <div className="text-xs text-gray-500 mb-1">Rejected</div>
+            <div className="text-xl font-bold text-red-600">{enquiries.filter(e=>e.status==='rejected').length}</div>
+          </div>
+        </div>
+
+        {/* Conversion Rate Chart */}
+        {enquiries.length > 0 && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <div className="text-sm font-semibold mb-3">Conversion Rate</div>
+              <div className="flex items-center gap-4">
+                <div style={{maxWidth: '200px', height: '180px'}}>
+                  <Doughnut
+                    data={{
+                      labels: ['Converted', 'Not Converted'],
+                      datasets: [{
+                        data: [
+                          enquiries.filter(e=>e.status==='completed').length,
+                          enquiries.filter(e=>e.status!=='completed').length
+                        ],
+                        backgroundColor: ['#10B981', '#E5E7EB'],
+                        borderColor: '#fff',
+                        borderWidth: 2
+                      }]
+                    }}
+                    options={{
+                      responsive: true,
+                      maintainAspectRatio: false,
+                      cutout: '60%',
+                      plugins: { legend: { position: 'bottom' } }
+                    }}
+                  />
+                </div>
+                <div>
+                  <div className="text-3xl font-bold text-green-600">
+                    {enquiries.length > 0 ? Math.round((enquiries.filter(e=>e.status==='completed').length / enquiries.length) * 100) : 0}%
+                  </div>
+                  <div className="text-xs text-gray-500 mt-2">Conversion Rate</div>
+                  <div className="text-xs text-gray-400 mt-3">
+                    {enquiries.filter(e=>e.status==='completed').length} of {enquiries.length} enquiries converted
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <div className="text-sm font-semibold mb-3">Status Breakdown</div>
+              <div style={{maxWidth: '250px', height: '180px'}}>
+                <Doughnut
+                  data={{
+                    labels: ['Pending', 'Assigned', 'Follow-up', 'Completed', 'Rejected'],
+                    datasets: [{
+                      data: [
+                        enquiries.filter(e=>e.status==='pending').length,
+                        enquiries.filter(e=>e.status==='assigned').length,
+                        enquiries.filter(e=>e.status==='need_to_followup').length,
+                        enquiries.filter(e=>e.status==='completed').length,
+                        enquiries.filter(e=>e.status==='rejected').length
+                      ],
+                      backgroundColor: ['#F59E0B', '#06B6D4', '#0EA5E9', '#10B981', '#EF4444'],
+                      borderColor: '#fff',
+                      borderWidth: 2
+                    }]
+                  }}
+                  options={{
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: { legend: { position: 'bottom', labels: { padding: 10, font: { size: 11 } } } }
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+        )}
+
+        {enquiries.length === 0 && <p className="text-xs text-gray-400 text-center py-8">No enquiries this month</p>}
+      </div>
     </div>
   )
 }

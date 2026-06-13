@@ -8,6 +8,7 @@ export default function Updates() {
   const { inventoryLocation, setInventoryLocation } = useBusiness()
   const [logs, setLogs]           = useState([])
   const [stockMovements, setStockMovements] = useState([])
+  const [enquiries, setEnquiries] = useState([])
   const [monthDate, setMonthDate] = useState(new Date())
   const [selectedDate, setSel]    = useState(null)
   const [selectedCat, setSelCat]  = useState(null)
@@ -22,7 +23,7 @@ export default function Updates() {
     setLoading(true)
     const start = format(startOfMonth(monthDate),'yyyy-MM-dd')
     const end   = format(endOfMonth(monthDate),'yyyy-MM-dd')+'T23:59:59'
-    const [logsRes, movementsRes] = await Promise.all([
+    const [logsRes, movementsRes, enquiriesRes] = await Promise.all([
       supabase.from('update_log').select('*')
         .gte('logged_at', start).lte('logged_at', end)
         .eq('branch', inventoryLocation)
@@ -30,10 +31,14 @@ export default function Updates() {
       supabase.from('stock_movements').select('*')
         .gte('created_at', start).lte('created_at', end)
         .eq('branch', inventoryLocation)
+        .order('created_at',{ascending:false}),
+      supabase.from('call_enquiries').select('*')
+        .gte('created_at', start).lte('created_at', end)
         .order('created_at',{ascending:false})
     ])
     setLogs(logsRes.data||[])
     setStockMovements(movementsRes.data||[])
+    setEnquiries(enquiriesRes.data||[])
     setLoading(false)
   }
 
@@ -49,24 +54,25 @@ export default function Updates() {
   const byDate = {}
   logs.forEach(l => { const d=l.logged_at.split('T')[0]; if(!byDate[d])byDate[d]=[]; byDate[d].push({...l, source:'log'}) })
   stockMovements.forEach(m => { const d=m.created_at.split('T')[0]; if(!byDate[d])byDate[d]=[]; byDate[d].push({...m, source:'movement'}) })
+  enquiries.forEach(e => { const d=e.created_at?.split('T')[0]; if(d&&!byDate[d])byDate[d]=[]; if(d)byDate[d].push({...e, source:'enquiry', description: `Enquiry from ${e.customer_name} (${e.customer_mobile})`, category:'enquiry'}) })
 
-  const selLogs = selectedDate ? (byDate[selectedDate]||[]) : (selectedCat ? logs.filter(l=>l.category===selectedCat) : [])
+  const selLogs = selectedDate ? (byDate[selectedDate]||[]) : (selectedCat ? logs.filter(l=>l.category===selectedCat).concat(selectedCat==='enquiry' ? enquiries : []) : [])
   const filtered = selLogs.filter(l=>{
-    const matchSearch = !search || l.description?.toLowerCase().includes(search.toLowerCase()) || l.by_name?.toLowerCase().includes(search.toLowerCase())
-    const matchCat  = catFilter==='all' || l.category===catFilter
-    const matchRole = roleFilter==='all' || l.by_role===roleFilter
+    const matchSearch = !search || l.description?.toLowerCase().includes(search.toLowerCase()) || l.by_name?.toLowerCase().includes(search.toLowerCase()) || l.customer_name?.toLowerCase().includes(search.toLowerCase())
+    const matchCat  = catFilter==='all' || l.category===catFilter || (catFilter==='enquiry' && l.source==='enquiry')
+    const matchRole = roleFilter==='all' || l.by_role===roleFilter || l.source==='enquiry'
     return matchSearch && matchCat && matchRole
   })
 
   // Group by category
   const byCategory = {}
   filtered.forEach(l=>{
-    const cat = l.source === 'movement' ? 'stock' : l.category
+    const cat = l.source === 'movement' ? 'stock' : (l.source === 'enquiry' ? 'enquiry' : l.category)
     if(!byCategory[cat])byCategory[cat]=[]
     byCategory[cat].push(l)
   })
 
-  const CAT_ICONS = { stock:'📦', bagstock:'🎒', job:'🔧', zone:'📍', settings:'⚙️', customer:'👤', payment:'💳', leave:'📋', attendance:'📍' }
+  const CAT_ICONS = { stock:'📦', bagstock:'🎒', job:'🔧', zone:'📍', settings:'⚙️', customer:'👤', payment:'💳', leave:'📋', attendance:'📍', enquiry:'❓' }
 
   return (
     <div>
@@ -128,7 +134,7 @@ export default function Updates() {
         {/* Monthly summary */}
         <div className="border-t border-gray-50 pt-3 grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-2">
           {Object.entries(CAT_LABELS).map(([key,label])=>{
-            const cnt = logs.filter(l=>l.category===key).length
+            const cnt = key === 'enquiry' ? enquiries.length : logs.filter(l=>l.category===key).length
             const isSel = selectedCat === key
             return (
               <button key={key} onClick={()=>{setSelCat(isSel?null:key); setSel(null)}}

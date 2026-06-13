@@ -24,6 +24,7 @@ import QRScanner from './pages/QRScanner'
 import AttendanceTracker from './pages/AttendanceTracker'
 import AttendanceDashboard from './pages/AttendanceDashboard'
 import LeavePermission from './pages/LeavePermission'
+import Enquiry from './pages/Enquiry'
 
 function Protected({ children, roles }) {
   const { user } = useAuth()
@@ -61,6 +62,7 @@ function AppRoutes() {
         <Route path="jobhistory" element={<Protected roles={['admin','manager']}><JobHistory /></Protected>} />
         <Route path="jobreports" element={<Protected roles={['admin','manager']}><JobReports /></Protected>} />
         <Route path="servicecalls" element={<Protected roles={['admin','manager']}><ServiceCalls /></Protected>} />
+        <Route path="enquiry" element={<Protected roles={['admin','manager']}><Enquiry /></Protected>} />
         {/* Attendance tracking route - requires authentication */}
         <Route path="attendance-tracker" element={<Protected roles={['admin','manager']}><AttendanceTracker /></Protected>} />
         {/* Attendance Dashboard - admin can mark attendance for technicians */}
