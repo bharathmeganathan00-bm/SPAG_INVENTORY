@@ -74,6 +74,17 @@ export default function Analytics() {
   const pct     = Math.min(100, Math.round(totalIncome/target*100))
   const barCol  = pct>=100?'#3B6D11':pct>=60?'#185FA5':'#E24B4A'
 
+  // Spare purchase calculations
+  const enquiriesWithSpares = enquiries.filter(e => e.spare_amount > 0)
+  const totalSpareAmount = enquiriesWithSpares.reduce((a, e) => a + (e.spare_amount || 0), 0)
+  const spareTypeMap = {}
+  enquiriesWithSpares.forEach(e => {
+    const spareType = e.spare_type || 'Not Specified'
+    spareTypeMap[spareType] = (spareTypeMap[spareType] || 0) + (e.spare_amount || 0)
+  })
+  const spareTypeLabels = Object.keys(spareTypeMap)
+  const spareTypeData = spareTypeLabels.map(k => spareTypeMap[k])
+
   // Last 6 months bar chart
   const months6 = Array.from({length:6},(_,i)=>subMonths(monthDate,5-i))
   const monthLabels = months6.map(m=>format(m,"MMM ''yy"))
@@ -376,6 +387,69 @@ export default function Analytics() {
         )}
 
         {enquiries.length === 0 && <p className="text-xs text-gray-400 text-center py-8">No enquiries this month</p>}
+      </div>
+
+      {/* Spare Purchase Analytics */}
+      <div className="card mt-4">
+        <div className="section-title">Spare Purchase Analytics — {format(monthDate,"MMMM yyyy")}</div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4">
+          <div className="bg-purple-50 rounded-lg p-3">
+            <div className="text-xs text-gray-500 mb-1">Total Spare Amount</div>
+            <div className="text-xl font-bold text-purple-600">₹{totalSpareAmount.toLocaleString()}</div>
+          </div>
+          <div className="bg-indigo-50 rounded-lg p-3">
+            <div className="text-xs text-gray-500 mb-1">Enquiries with Spares</div>
+            <div className="text-xl font-bold text-indigo-600">{enquiriesWithSpares.length}</div>
+          </div>
+          <div className="bg-violet-50 rounded-lg p-3">
+            <div className="text-xs text-gray-500 mb-1">Avg per Enquiry</div>
+            <div className="text-xl font-bold text-violet-600">₹{enquiriesWithSpares.length > 0 ? Math.round(totalSpareAmount / enquiriesWithSpares.length).toLocaleString() : 0}</div>
+          </div>
+        </div>
+
+        {/* Spare Type Breakdown */}
+        {enquiriesWithSpares.length > 0 && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <div className="text-sm font-semibold mb-3">Spare Type Breakdown</div>
+              <div style={{maxWidth: '250px', height: '200px'}}>
+                <Doughnut
+                  data={{
+                    labels: spareTypeLabels,
+                    datasets: [{
+                      data: spareTypeData,
+                      backgroundColor: ['#8B5CF6', '#EC4899', '#F59E0B', '#3B82F6', '#10B981', '#EF4444', '#06B6D4', '#F97316'],
+                      borderColor: '#fff',
+                      borderWidth: 2
+                    }]
+                  }}
+                  options={{
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: { legend: { position: 'bottom', labels: { padding: 10, font: { size: 10 } } } }
+                  }}
+                />
+              </div>
+            </div>
+
+            <div>
+              <div className="text-sm font-semibold mb-3">Spare Type Amount Details</div>
+              <div className="space-y-2 max-h-60 overflow-y-auto">
+                {spareTypeLabels.map((type, idx) => (
+                  <div key={type} className="flex justify-between items-center p-2 bg-gray-50 rounded text-sm">
+                    <div className="flex items-center gap-2">
+                      <div className="w-3 h-3 rounded" style={{backgroundColor: ['#8B5CF6', '#EC4899', '#F59E0B', '#3B82F6', '#10B981', '#EF4444', '#06B6D4', '#F97316'][idx]}}></div>
+                      <span className="font-medium">{type}</span>
+                    </div>
+                    <span className="text-gray-600 font-semibold">₹{spareTypeData[idx].toLocaleString()}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {enquiriesWithSpares.length === 0 && <p className="text-xs text-gray-400 text-center py-8">No spare purchases recorded this month</p>}
       </div>
     </div>
   )

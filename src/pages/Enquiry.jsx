@@ -52,40 +52,42 @@ export default function Enquiry() {
     product_type: '',
     inquiry_type: 'new_installation',
     status: 'pending',
+    spare_type: '',
+    spare_amount: 0,
     notes: ''
   })
   const [loading, setLoading] = useState(true)
 
-  useEffect(() => { loadEnquiries() }, [timeFilter, monthDate, fromDate, toDate, inventoryLocation])
+  useEffect(() => { 
+    console.log('Enquiry component mounted, loading enquiries...')
+    loadEnquiries() 
+  }, [inventoryLocation])
 
   async function loadEnquiries() {
+    console.log('loadEnquiries called')
     setLoading(true)
-    
-    // Determine date range based on filter
-    let start, end
-    if (timeFilter === 'month') {
-      start = format(startOfMonth(monthDate), 'yyyy-MM-dd')
-      end = format(endOfMonth(monthDate), 'yyyy-MM-dd') + 'T23:59:59'
-    } else if (timeFilter === 'week') {
-      start = format(startOfWeek(monthDate), 'yyyy-MM-dd')
-      end = format(endOfWeek(monthDate), 'yyyy-MM-dd') + 'T23:59:59'
-    } else {
-      start = fromDate || '2020-01-01'
-      end = toDate || format(new Date(), 'yyyy-MM-dd') + 'T23:59:59'
-    }
 
-    let query = supabase.from('call_enquiries').select('*')
-    query = query.gte('created_at', start).lte('created_at', end)
+    try {
+      // Load ALL enquiries without date restriction, filter in frontend
+      let query = supabase.from('call_enquiries').select('*')
+      
+      const { data, error } = await query.order('created_at', { ascending: false })
 
-    const { data, error } = await query.order('created_at', { ascending: false })
+      console.log('Query result:', { data, error })
 
-    if (error) {
-      console.error('Error loading enquiries:', error)
+      if (error) {
+        console.error('Error loading enquiries:', error)
+        setEnquiries([])
+      } else {
+        console.log('Setting enquiries:', data?.length || 0, 'records')
+        setEnquiries(data || [])
+      }
+    } catch (err) {
+      console.error('Exception in loadEnquiries:', err)
       setEnquiries([])
-    } else {
-      setEnquiries(data || [])
+    } finally {
+      setLoading(false)
     }
-    setLoading(false)
   }
 
   const filteredEnquiries = enquiries.filter(e => {
@@ -97,6 +99,8 @@ export default function Enquiry() {
       e.product_type?.toLowerCase().includes(searchTerm.toLowerCase())
     return matchStatus && matchType && matchSearch
   })
+
+  console.log('Enquiry render:', { total: enquiries.length, filtered: filteredEnquiries.length, statusFilter, inquiryTypeFilter, searchTerm })
 
   // Calculate stats
   const stats = {
@@ -161,11 +165,14 @@ export default function Enquiry() {
     }
 
     const { data, error } = await supabase.from('call_enquiries').insert([{
+      phone: form.customer_mobile,
       customer_name: form.customer_name,
       customer_mobile: form.customer_mobile,
       product_type: form.product_type,
       inquiry_type: form.inquiry_type,
       status: form.status,
+      spare_type: form.spare_type || null,
+      spare_amount: parseFloat(form.spare_amount) || 0,
       notes: form.notes,
       created_at: new Date().toISOString()
     }])
@@ -179,8 +186,10 @@ export default function Enquiry() {
         customer_name: '',
         customer_mobile: '',
         product_type: '',
-        inquiry_type: 'service_call',
+        inquiry_type: 'new_installation',
         status: 'pending',
+        spare_type: '',
+        spare_amount: 0,
         notes: ''
       })
       setAddModal(false)
@@ -539,6 +548,8 @@ export default function Enquiry() {
                 <th className="px-4 py-2 text-left">Type</th>
                 <th className="px-4 py-2 text-left">Status</th>
                 <th className="px-4 py-2 text-left">Date</th>
+                <th className="px-4 py-2 text-left">Spare</th>
+                <th className="px-4 py-2 text-left">Price</th>
                 <th className="px-4 py-2 text-left">Actions</th>
               </tr>
             </thead>
@@ -560,6 +571,10 @@ export default function Enquiry() {
                   </td>
                   <td className="px-4 py-2 text-xs text-gray-600">
                     {e.created_at ? format(parseISO(e.created_at), 'MMM dd, yyyy') : '-'}
+                  </td>
+                  <td className="px-4 py-2 text-xs text-gray-600">{e.spare_type || '-'}</td>
+                  <td className="px-4 py-2 text-xs text-gray-600">
+                    {e.spare_amount ? `₹${e.spare_amount.toLocaleString()}` : '-'}
                   </td>
                   <td className="px-4 py-2">
                     {canEdit && (
@@ -594,6 +609,8 @@ export default function Enquiry() {
             product_type: '',
             inquiry_type: 'new_installation',
             status: 'pending',
+            spare_type: '',
+            spare_amount: 0,
             notes: ''
           })
         }} 
@@ -642,6 +659,22 @@ export default function Enquiry() {
             <option value="completed">Completed</option>
             <option value="rejected">Rejected</option>
           </select>
+          <input
+            type="text"
+            placeholder="Spare Type (Optional)"
+            value={form.spare_type}
+            onChange={(e) => setForm({ ...form, spare_type: e.target.value })}
+            className="input"
+          />
+          <input
+            type="number"
+            placeholder="Spare Amount (₹) (Optional)"
+            value={form.spare_amount}
+            onChange={(e) => setForm({ ...form, spare_amount: e.target.value })}
+            className="input"
+            min="0"
+            step="100"
+          />
           <textarea
             placeholder="Notes (Optional)"
             value={form.notes}
@@ -660,6 +693,8 @@ export default function Enquiry() {
                 product_type: '',
                 inquiry_type: 'new_installation',
                 status: 'pending',
+                spare_type: '',
+                spare_amount: 0,
                 notes: ''
               })
             }}

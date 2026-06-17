@@ -37,10 +37,13 @@ export default function Customers() {
   const [payModal, setPayModal]   = useState(null)
   const [purifierModal, setPurifierModal] = useState(null)
   const [componentModal, setComponentModal] = useState(null)
+  const [sparesEditModal, setSparesEditModal] = useState(null) // For editing service call spares
+  const [editServiceCallMenu, setEditServiceCallMenu] = useState(null) // Track which service call's menu is open
   const [formType, setFormType]   = useState('installation') // 'installation' or 'service'
   const [selectedCategory, setSelectedCategory] = useState('')
   const [categorySearch, setCategorySearch] = useState('')
   const [selectedSpares, setSelectedSpares] = useState([])
+  const [serviceSparesSelection, setServiceSparesSelection] = useState([]) // For service call spare selection
   const [form, setForm]           = useState({ name:'', mobile:'', address:'', area:'', customer_id:'', business_type:'b2c', source:'offline', since: new Date().toISOString().split('T')[0], mention:'', total_amount:'', initial_amount:'', pending_amount:'', purifier_model_id:'', type:'installation', branch: branchFilter === 'all' ? 'branch_1' : branchFilter })
   const [filterType, setFilterType] = useState('all')
   
@@ -391,6 +394,32 @@ export default function Customers() {
     }).eq('id', svcId)
     if (custId) await openProfile(custId)
     load()
+  }
+
+  // Save edited spares to service call
+  async function saveSparesToServiceCall() {
+    if (!sparesEditModal) return
+    
+    // Format spares: "ItemName (xQty), ItemName2 (xQty2)"
+    const sparesString = serviceSparesSelection
+      .map(spare => `${spare.name} (x${spare.qty})`)
+      .join(', ')
+    
+    await supabase.from('service_calls').update({
+      spares_replaced: sparesString || null
+    }).eq('id', sparesEditModal.id)
+
+    await supabase.from('update_log').insert({
+      by_user_id: user.id,
+      by_name: user.name,
+      by_role: user.role,
+      category: 'service_call',
+      description: `Updated spares for service call: ${sparesString || 'None'}`
+    })
+
+    setSparesEditModal(null)
+    setServiceSparesSelection([])
+    if (profile) await openProfile(profile.cust.id)
   }
 
   // Purifier management
@@ -1443,7 +1472,7 @@ export default function Customers() {
                       <div className="space-y-1">
                         {s.spares_replaced.split(',').map((item, idx) => {
                           const itemName = item.trim().replace(/\(x\d+\)$/, '').trim();
-                          const matchedComponent = spareItems.find(c => c.name.toLowerCase() === itemName.toLowerCase());
+                          const matchedComponent = allLocationsStock.find(c => c.name.toLowerCase() === itemName.toLowerCase());
                           return (
                             <div key={idx} className="flex justify-between items-start bg-white rounded p-1.5 border border-orange-100">
                               <div>
@@ -1465,15 +1494,44 @@ export default function Customers() {
                   )}
                   
                   {s.admin_note&&canSeeNotes&&<div className="mt-1 text-xs bg-amber-50 border-l-2 border-amber-400 px-2 py-1 text-gray-600">{s.admin_note}</div>}
-                  {canEdit&&isPending&&(
-                    <div className="flex gap-2 mt-1">
-                      <button className="text-xs bg-green-50 text-green-700 border border-green-200 rounded px-2 py-0.5 hover:bg-green-100"
-                        onClick={()=>markFullyPaid(s.id,Number(s.total_amount),profile.cust.id)}>
-                        Mark fully paid
-                      </button>
-                      <button className="text-xs bg-blue-50 text-blue-700 border border-blue-200 rounded px-2 py-0.5 hover:bg-blue-100"
-                        onClick={()=>setPayModal({id:s.id,total_amount:Number(s.total_amount),received_amount:Number(s.received_amount),pending_amount:Number(s.pending_amount),payment_mode:s.payment_mode||'CASH',admin_note:s.admin_note||'',call_datetime:s.call_datetime})}>
-                        Edit payment
+                  {canEdit&&(
+                    <div className="flex gap-2 mt-1 relative">
+                      {isPending&&(
+                        <>
+                          <button className="text-xs bg-green-50 text-green-700 border border-green-200 rounded px-2 py-0.5 hover:bg-green-100"
+                            onClick={()=>markFullyPaid(s.id,Number(s.total_amount),profile.cust.id)}>
+                            Mark fully paid
+                          </button>
+                          <button className="text-xs bg-blue-50 text-blue-700 border border-blue-200 rounded px-2 py-0.5 hover:bg-blue-100"
+                            onClick={()=>setPayModal({id:s.id,total_amount:Number(s.total_amount),received_amount:Number(s.received_amount),pending_amount:Number(s.pending_amount),payment_mode:s.payment_mode||'CASH',admin_note:s.admin_note||'',call_datetime:s.call_datetime})}>
+                            Edit payment
+                          </button>
+                        </>
+                      )}
+                      <button className="text-xs bg-purple-50 text-purple-700 border border-purple-200 rounded px-2 py-0.5 hover:bg-purple-100"
+                        onClick={()=>{
+                          // Parse existing spares
+                          const existingSpares = s.spares_replaced 
+                            ? s.spares_replaced.split(',').map(item => {
+                                const match = item.trim().match(/^(.*?)\s*\(x(\d+)\)$/);
+                                if (match) {
+                                  const spareName = match[1].trim();
+                                  const spare = allLocationsStock.find(sp => sp.name === spareName);
+                                  return { 
+                                    id: spare?.id || spareName, 
+                                    name: spareName, 
+                                    qty: parseInt(match[2]),
+                                    branch: spare?.branch || 'branch_1'
+                                  };
+                                }
+                                return null;
+                              }).filter(Boolean)
+                            : [];
+                          setServiceSparesSelection(existingSpares);
+                          setSparesEditModal({id: s.id, spares: s.spares_replaced});
+                          setEditServiceCallMenu(null);
+                        }}>
+                        Edit spares
                       </button>
                     </div>
                   )}
@@ -1623,6 +1681,161 @@ export default function Customers() {
         </Modal>
       )}
 
+      {/* Edit Service Call Spares Modal */}
+      {sparesEditModal&&(
+        <Modal title="Edit Spares for Service Call" onClose={()=>{setSparesEditModal(null); setServiceSparesSelection([])}} size="lg">
+          <div className="space-y-4">
+            <div className="bg-blue-50 border border-blue-200 rounded-lg p-3 text-xs text-blue-700">
+              💡 Select spare parts used in this service call
+            </div>
+
+            {/* Category Selection */}
+            <div>
+              <label className="label font-medium">Select Category</label>
+              <select 
+                className="input" 
+                value={selectedCategory} 
+                onChange={e=>setSelectedCategory(e.target.value)}>
+                <option value="">— Choose Category —</option>
+                {[...new Set(allLocationsStock.map(i=>i.category))].sort().map(cat=>(
+                  <option key={cat} value={cat}>{cat}</option>
+                ))}
+              </select>
+            </div>
+
+            {/* Items List */}
+            {selectedCategory && (
+              <div className="bg-white border border-gray-300 rounded-lg overflow-hidden">
+                {(() => {
+                  const categoryItems = allLocationsStock.filter(item=>item.category===selectedCategory);
+                  return categoryItems.length > 0 ? (
+                    <div className="overflow-x-auto text-xs">
+                      <table className="w-full">
+                        <thead className="bg-gray-100 border-b">
+                          <tr>
+                            <th className="px-3 py-2 text-left font-semibold text-gray-700">Item Name</th>
+                            <th className="px-3 py-2 text-center font-semibold text-gray-700">Branch</th>
+                            <th className="px-3 py-2 text-center font-semibold text-gray-700">Available</th>
+                            <th className="px-3 py-2 text-center font-semibold text-gray-700">Price</th>
+                            <th className="px-3 py-2 text-center font-semibold text-gray-700">Qty Used</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {categoryItems.map(item => {
+                            const selectedQty = serviceSparesSelection.find(s=>s.id===item.id)?.qty || 0;
+                            const locationLabel = item.branch === 'head_office' ? '📦 Head Office' : '🏢 Branch 1';
+                            return (
+                              <tr key={item.id} className="border-b hover:bg-gray-50">
+                                <td className="px-3 py-2 font-medium text-gray-800">{item.name}</td>
+                                <td className="px-3 py-2 text-center text-gray-600">
+                                  <span className={`inline-block px-2 py-1 rounded text-xs font-semibold ${item.branch === 'head_office' ? 'bg-blue-100 text-blue-700' : 'bg-green-100 text-green-700'}`}>
+                                    {locationLabel}
+                                  </span>
+                                </td>
+                                <td className="px-3 py-2 text-center text-gray-600">{item.qty}</td>
+                                <td className="px-3 py-2 text-center font-semibold text-orange-600">₹{item.selling_price}</td>
+                                <td className="px-3 py-2 text-center">
+                                  <input 
+                                    type="number" 
+                                    min="0" 
+                                    max="999" 
+                                    value={selectedQty} 
+                                    onChange={e => {
+                                      const newQty = parseInt(e.target.value) || 0;
+                                      if (newQty === 0) {
+                                        setServiceSparesSelection(s => s.filter(x => x.id !== item.id));
+                                      } else {
+                                        setServiceSparesSelection(s => {
+                                          const exists = s.find(x => x.id === item.id);
+                                          if (exists) {
+                                            return s.map(x => x.id === item.id ? {...x, qty: newQty} : x);
+                                          } else {
+                                            return [...s, {id: item.id, name: item.name, qty: newQty, branch: item.branch}];
+                                          }
+                                        });
+                                      }
+                                    }}
+                                    className="input w-12 text-center text-sm py-1"
+                                    placeholder="0"
+                                  />
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : (
+                    <div className="px-3 py-8 text-xs text-gray-400 text-center">No items found in this category</div>
+                  );
+                })()}
+              </div>
+            )}
+
+            {!selectedCategory && (
+              <div className="text-xs text-gray-500 text-center py-4">Select a category to view items</div>
+            )}
+
+            {/* Display Selected Spares Summary */}
+            {serviceSparesSelection.length > 0 && (
+              <div className="bg-white rounded-lg p-3 border border-blue-100">
+                <div className="text-xs font-bold text-gray-700 mb-2">✓ Selected Spares ({serviceSparesSelection.length}):</div>
+                <div className="space-y-1 max-h-48 overflow-y-auto">
+                  {serviceSparesSelection.map((spare, idx) => {
+                    const branchLabel = spare.branch === 'head_office' ? '📦 Head Office' : '🏢 Branch 1';
+                    return (
+                      <div key={idx} className="flex justify-between items-center text-sm px-2 py-1.5 bg-blue-50 rounded border border-blue-200">
+                        <div className="flex-1">
+                          <div className="font-medium text-gray-800">{spare.name}</div>
+                          <div className={`text-xs font-semibold mt-0.5 ${spare.branch === 'head_office' ? 'text-blue-600' : 'text-green-600'}`}>
+                            {branchLabel}
+                          </div>
+                        </div>
+                        <div className="flex gap-2 items-center">
+                          <span className="bg-blue-100 text-blue-700 px-2 py-0.5 rounded text-xs font-semibold">{spare.qty}x</span>
+                          <button
+                            onClick={() => setServiceSparesSelection(s => s.filter(x => x.id !== spare.id))}
+                            className="text-red-500 hover:text-red-700 text-xs hover:underline"
+                          >
+                            ✕ Remove
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Summary */}
+            {serviceSparesSelection.length > 0 && (
+              <div className="bg-orange-50 border border-orange-200 rounded-lg p-3 text-xs">
+                <div className="font-semibold text-orange-900 mb-2">📋 Summary:</div>
+                <div className="space-y-1 text-orange-800">
+                  {serviceSparesSelection.map((spare, idx) => (
+                    <div key={idx} className="flex justify-between">
+                      <span>{spare.name} x{spare.qty}</span>
+                      <span className="text-orange-600 font-semibold">
+                        ₹{(allLocationsStock.find(s=>s.id===spare.id)?.selling_price || 0) * spare.qty}
+                      </span>
+                    </div>
+                  ))}
+                  <div className="border-t border-orange-300 pt-1 mt-1 flex justify-between font-bold">
+                    <span>Total Value:</span>
+                    <span className="text-orange-600">
+                      ₹{serviceSparesSelection.reduce((sum, spare) => sum + ((allLocationsStock.find(s=>s.id===spare.id)?.selling_price || 0) * spare.qty), 0)}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+          <ModalFooter>
+            <button className="btn" onClick={()=>{setSparesEditModal(null); setServiceSparesSelection([]);}}>Cancel</button>
+            <button className="btn-primary rounded-lg px-4 py-1.5 text-sm" onClick={saveSparesToServiceCall}>Save Spares</button>
+          </ModalFooter>
+        </Modal>
+      )}
 
     </div>
   )

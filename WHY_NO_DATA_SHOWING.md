@@ -140,10 +140,9 @@ Copy & Run: supabase/migrations/DIAGNOSTIC_CHECK.sql
 
 3. **Check Authentication**
    - You must be logged in with a valid user
-   - Users in database:
-     - Phone: `9000000001` | Password: `admin123` | Role: admin
-     - Phone: `9000000002` | Password: `mgr123` | Role: manager
-     - Phone: `9445937023` | Password: `tech123` | Role: technician
+   - User accounts live in the `app_users` table. Do NOT document passwords here.
+     Look up the phone numbers in Supabase if needed, and reset passwords via the
+     Users screen. (Default demo passwords have been removed for security.)
 
 ---
 
