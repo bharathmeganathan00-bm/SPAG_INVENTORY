@@ -33,6 +33,48 @@ const INQUIRY_TYPES = {
   service_call: 'Service Call'
 }
 
+// Stock categories that count as a "Spare" in the enquiry picker
+const SPARE_CATEGORIES = ['Pump & Electrical', 'Fittings & Accessories', 'Filter']
+
+// How the enquiry/lead reached us
+const SOURCE_OPTIONS = [
+  { value: 'reference', label: 'Reference' },
+  { value: 'online',    label: 'Online' },
+  { value: 'banner',    label: 'Banner' },
+  { value: 'offline',   label: 'Offline' },
+]
+const SOURCE_LABELS = Object.fromEntries(SOURCE_OPTIONS.map(s => [s.value, s.label]))
+
+// Sum quantities per stock id from an items array → { stockId: qty }
+const qtyMap = (items) => {
+  const m = {}
+  ;(items || []).forEach(i => { if (i.stock_id) m[i.stock_id] = (m[i.stock_id] || 0) + (Number(i.qty) || 1) })
+  return m
+}
+// Difference between two qty maps → [{ stock_id, diff }] (diff>0 = deduct more, diff<0 = return)
+const buildDeltas = (oldMap, newMap) => {
+  const ids = new Set([...Object.keys(oldMap), ...Object.keys(newMap)])
+  const deltas = []
+  ids.forEach(id => {
+    const diff = (newMap[id] || 0) - (oldMap[id] || 0)
+    if (diff !== 0) deltas.push({ stock_id: id, diff })
+  })
+  return deltas
+}
+
+const BLANK_FORM = {
+  customer_name: '',
+  customer_mobile: '',
+  wants_to_buy: true,       // true = buying a spare/cabinet now, false = lead only
+  category: 'spare',        // 'spare' | 'cabinet' — which inventory list to show
+  items: [],                // [{ stock_id, name, category, qty, price }]
+  spare_amount: '',         // total amount to quote / charge
+  inquiry_type: 'new_installation',
+  source: 'offline',
+  status: 'pending',
+  stock_deducted: false,    // whether stock was already reduced for this enquiry
+}
+
 export default function Enquiry() {
   const { user } = useAuth()
   const { business, inventoryLocation } = useBusiness()
@@ -45,23 +87,59 @@ export default function Enquiry() {
   const [inquiryTypeFilter, setInquiryTypeFilter] = useState('all')
   const [searchTerm, setSearchTerm] = useState('')
   const [addModal, setAddModal] = useState(false)
-  const [editModal, setEditModal] = useState(null)
-  const [form, setForm] = useState({
-    customer_name: '',
-    customer_mobile: '',
-    product_type: '',
-    inquiry_type: 'new_installation',
-    status: 'pending',
-    spare_type: '',
-    spare_amount: 0,
-    notes: ''
-  })
+  const [editingId, setEditingId] = useState(null) // null = adding, otherwise the enquiry id being edited
+  const [form, setForm] = useState(BLANK_FORM)
+  const [stockItems, setStockItems] = useState([]) // inventory for spare/cabinet selection
+  const [stockSearch, setStockSearch] = useState('') // search bar inside the Add modal
   const [loading, setLoading] = useState(true)
 
-  useEffect(() => { 
+  const resetForm = () => { setForm(BLANK_FORM); setStockSearch(''); setEditingId(null) }
+
+  // --- Cart helpers for the inventory picker ---
+  const addItem = (item) => setForm(f => {
+    const exists = f.items.find(i => i.stock_id === item.id)
+    if (exists) return { ...f, items: f.items.map(i => i.stock_id === item.id ? { ...i, qty: i.qty + 1 } : i) }
+    return { ...f, items: [...f.items, { stock_id: item.id, name: item.name, category: item.category, qty: 1, price: item.selling_price || 0 }] }
+  })
+  const setItemQty = (stockId, val) => {
+    const qty = Math.max(1, parseInt(val) || 1)
+    setForm(f => ({ ...f, items: f.items.map(i => i.stock_id === stockId ? { ...i, qty } : i) }))
+  }
+  const removeItem = (stockId) => setForm(f => ({ ...f, items: f.items.filter(i => i.stock_id !== stockId) }))
+
+  function openEditEnquiry(e) {
+    const items = Array.isArray(e.items) ? e.items : []
+    setForm({
+      customer_name: e.customer_name || '',
+      customer_mobile: e.customer_mobile || '',
+      wants_to_buy: items.length > 0 || !!e.stock_id,
+      category: 'spare',
+      items,
+      _origItems: items, // snapshot to diff stock changes on save
+      spare_amount: e.spare_amount ? String(e.spare_amount) : '',
+      inquiry_type: e.inquiry_type || 'new_installation',
+      source: e.source || 'offline',
+      status: e.status || 'pending',
+      stock_deducted: !!e.stock_deducted,
+    })
+    setStockSearch('')
+    setEditingId(e.id)
+    setAddModal(true)
+  }
+
+  useEffect(() => {
     console.log('Enquiry component mounted, loading enquiries...')
-    loadEnquiries() 
+    loadEnquiries()
   }, [inventoryLocation])
+
+  useEffect(() => { loadStock() }, [business, inventoryLocation])
+
+  async function loadStock() {
+    let query = supabase.from('stock').select('id,name,category,qty,selling_price,branch,business')
+    if (business) query = query.eq('business', business)
+    const { data } = await query.order('category').order('name')
+    setStockItems(data || [])
+  }
 
   async function loadEnquiries() {
     console.log('loadEnquiries called')
@@ -158,76 +236,160 @@ export default function Enquiry() {
     'Converted': stats.completed
   }
 
-  async function handleAddEnquiry() {
+  // Apply stock changes for an enquiry. deltas: [{ stock_id, diff }]
+  // diff > 0 reduces stock (item reserved), diff < 0 returns stock (released).
+  async function applyStockDelta(deltas, custName) {
+    for (const d of (deltas || [])) {
+      if (!d.stock_id || !d.diff) continue
+      try {
+        const { data: stockItem, error: fetchError } = await supabase
+          .from('stock').select('*').eq('id', d.stock_id).single()
+        if (fetchError || !stockItem) {
+          console.warn('Could not fetch stock item for enquiry stock change:', fetchError?.message)
+          continue
+        }
+        const before = Number(stockItem.qty) || 0
+        const after = before - d.diff // diff>0 reduces, diff<0 returns
+        await supabase.from('stock').update({
+          qty: after,
+          last_updated_by: user.name,
+          last_updated_at: new Date().toISOString()
+        }).eq('id', d.stock_id)
+        await supabase.from('stock_movements').insert({
+          stock_id: d.stock_id,
+          stock_name: stockItem.name,
+          business: stockItem.business,
+          branch: stockItem.branch,
+          type: d.diff > 0 ? 'dispatch' : 'receive',
+          qty_change: -d.diff, // negative when reducing, positive when returning
+          qty_before: before,
+          qty_after: after,
+          selling_price: stockItem.selling_price || 0,
+          note: `Enquiry ${d.diff > 0 ? 'reserved' : 'released'} for ${custName || ''}`,
+          by_name: user.name,
+          by_role: user.role
+        })
+      } catch (err) {
+        console.warn('Enquiry stock change failed:', err.message)
+      }
+    }
+  }
+
+  // Items to deduct for a saved enquiry — supports old single-item rows
+  const enquiryItems = (e) => (Array.isArray(e.items) && e.items.length)
+    ? e.items
+    : (e.stock_id ? [{ stock_id: e.stock_id, qty: 1 }] : [])
+
+  async function handleSaveEnquiry() {
     if (!form.customer_name || !form.customer_mobile) {
       alert('Please fill in customer name and phone number')
       return
     }
+    if (form.wants_to_buy && form.items.length === 0) {
+      alert('Please add at least one item from inventory')
+      return
+    }
 
-    const { data, error } = await supabase.from('call_enquiries').insert([{
+    const buying = form.wants_to_buy
+    const items = buying ? form.items : []
+    const kinds = [...new Set(items.map(i => i.category === 'Cabinet' ? 'Cabinet' : 'Spare'))]
+
+    // Stock is reserved as soon as items are on an active (non-rejected) enquiry.
+    const shouldDeduct = buying && items.length > 0 && form.status !== 'rejected'
+    const oldMap = (editingId && form.stock_deducted) ? qtyMap(form._origItems) : {}
+    const newMap = shouldDeduct ? qtyMap(items) : {}
+    const deltas = buildDeltas(oldMap, newMap)
+
+    const payload = {
       phone: form.customer_mobile,
       customer_name: form.customer_name,
       customer_mobile: form.customer_mobile,
-      product_type: form.product_type,
       inquiry_type: form.inquiry_type,
+      source: form.source,
       status: form.status,
-      spare_type: form.spare_type || null,
-      spare_amount: parseFloat(form.spare_amount) || 0,
-      notes: form.notes,
-      created_at: new Date().toISOString()
-    }])
-
-    if (error) {
-      console.error('Error adding enquiry:', error)
-      alert('Failed to add enquiry')
-    } else {
-      await logAction(user, 'enquiry', `New enquiry added for ${form.customer_name}`)
-      setForm({
-        customer_name: '',
-        customer_mobile: '',
-        product_type: '',
-        inquiry_type: 'new_installation',
-        status: 'pending',
-        spare_type: '',
-        spare_amount: 0,
-        notes: ''
-      })
-      setAddModal(false)
-      loadEnquiries()
+      product_type: buying ? items.map(i => i.qty > 1 ? `${i.name} (x${i.qty})` : i.name).join(', ') : null,
+      spare_type: buying ? (kinds.join(', ') || null) : null,
+      spare_amount: buying ? (parseFloat(form.spare_amount) || 0) : 0,
+      items,
+      stock_id: null,
+      stock_deducted: shouldDeduct,
+      notes: '',
     }
+
+    if (editingId) {
+      const { error } = await supabase.from('call_enquiries').update(payload).eq('id', editingId)
+      if (error) { console.error('Error updating enquiry:', error); alert('Failed to update enquiry: ' + error.message); return }
+    } else {
+      payload.created_at = new Date().toISOString()
+      const { error } = await supabase.from('call_enquiries').insert([payload])
+      if (error) { console.error('Error adding enquiry:', error); alert('Failed to save enquiry: ' + error.message); return }
+    }
+
+    if (deltas.length) await applyStockDelta(deltas, form.customer_name)
+
+    await logAction(user, 'enquiry', `${editingId ? 'Enquiry edited' : 'New enquiry added'} for ${form.customer_name}`)
+    resetForm()
+    setAddModal(false)
+    await loadEnquiries()
+    alert(editingId ? 'Enquiry updated' : 'Enquiry added')
   }
 
-  async function handleUpdateEnquiry(enquiryId, updates) {
+  async function handleUpdateEnquiry(enquiry, updates) {
     const { error } = await supabase.from('call_enquiries')
       .update(updates)
-      .eq('id', enquiryId)
+      .eq('id', enquiry.id)
 
     if (error) {
       console.error('Error updating enquiry:', error)
       alert('Failed to update enquiry')
-    } else {
-      await logAction(user, 'enquiry', `Enquiry ${enquiryId.slice(0, 8)} updated to ${updates.status}`)
-      loadEnquiries()
+      return
     }
+
+    // Keep inventory in sync: active enquiries hold their stock, rejecting releases it.
+    const items = enquiryItems(enquiry)
+    if (items.length) {
+      const newStatus = updates.status || enquiry.status
+      const shouldDeduct = newStatus !== 'rejected'
+      const wasDeducted = !!enquiry.stock_deducted
+      if (shouldDeduct !== wasDeducted) {
+        const map = qtyMap(items)
+        await applyStockDelta(buildDeltas(wasDeducted ? map : {}, shouldDeduct ? map : {}), enquiry.customer_name)
+        await supabase.from('call_enquiries').update({ stock_deducted: shouldDeduct }).eq('id', enquiry.id)
+      }
+    }
+
+    await logAction(user, 'enquiry', `Enquiry for ${enquiry.customer_name} updated to ${STATUS_LABELS[updates.status] || updates.status}`)
+    loadEnquiries()
   }
 
-  async function handleDeleteEnquiry(enquiryId) {
-    if (!confirm('Delete this enquiry?')) return
-    
+  async function handleDeleteEnquiry(enquiry) {
+    if (!confirm(`Delete enquiry for ${enquiry.customer_name}?`)) return
+
+    // Return any reserved stock before removing the enquiry
+    if (enquiry.stock_deducted) {
+      const items = enquiryItems(enquiry)
+      if (items.length) await applyStockDelta(buildDeltas(qtyMap(items), {}), enquiry.customer_name)
+    }
+
     const { error } = await supabase.from('call_enquiries')
       .delete()
-      .eq('id', enquiryId)
+      .eq('id', enquiry.id)
 
     if (error) {
       console.error('Error deleting enquiry:', error)
       alert('Failed to delete enquiry')
     } else {
-      await logAction(user, 'enquiry', 'Enquiry deleted')
+      await logAction(user, 'enquiry', `Enquiry deleted for ${enquiry.customer_name} (${enquiry.customer_mobile || ''})`)
       loadEnquiries()
     }
   }
 
   const canEdit = user.role === 'admin' || user.role === 'manager'
+
+  // Inventory items for the Add modal, split by chosen category and narrowed by the search bar
+  const modalStock = stockItems
+    .filter(s => form.category === 'cabinet' ? s.category === 'Cabinet' : SPARE_CATEGORIES.includes(s.category))
+    .filter(s => !stockSearch || s.name?.toLowerCase().includes(stockSearch.toLowerCase()))
 
   return (
     <div>
@@ -236,7 +398,7 @@ export default function Enquiry() {
         <h1 className="page-title mb-0">Enquiries</h1>
         {canEdit && (
           <button
-            onClick={() => setAddModal(true)}
+            onClick={() => { resetForm(); setAddModal(true) }}
             className="btn btn-primary"
           >
             + Add Enquiry
@@ -578,17 +740,31 @@ export default function Enquiry() {
                   </td>
                   <td className="px-4 py-2">
                     {canEdit && (
-                      <select
-                        value={e.status}
-                        onChange={(ev) => handleUpdateEnquiry(e.id, { status: ev.target.value })}
-                        className="input input-xs"
-                      >
-                        <option value="pending">Pending</option>
-                        <option value="assigned">Assigned</option>
-                        <option value="need_to_followup">Follow-up</option>
-                        <option value="completed">Completed</option>
-                        <option value="rejected">Rejected</option>
-                      </select>
+                      <div className="flex items-center gap-2">
+                        <select
+                          value={e.status}
+                          onChange={(ev) => handleUpdateEnquiry(e, { status: ev.target.value })}
+                          className="input input-xs"
+                        >
+                          <option value="pending">Pending</option>
+                          <option value="assigned">Assigned</option>
+                          <option value="need_to_followup">Follow-up</option>
+                          <option value="completed">Completed</option>
+                          <option value="rejected">Rejected</option>
+                        </select>
+                        <button
+                          onClick={() => openEditEnquiry(e)}
+                          className="text-xs text-green-600 hover:underline whitespace-nowrap"
+                        >
+                          Edit
+                        </button>
+                        <button
+                          onClick={() => handleDeleteEnquiry(e)}
+                          className="text-xs text-red-600 hover:underline whitespace-nowrap"
+                        >
+                          Delete
+                        </button>
+                      </div>
                     )}
                   </td>
                 </tr>
@@ -599,22 +775,10 @@ export default function Enquiry() {
       </div>
 
       {/* Add Enquiry Modal */}
-      <Modal 
-        open={addModal} 
-        onClose={() => {
-          setAddModal(false)
-          setForm({
-            customer_name: '',
-            customer_mobile: '',
-            product_type: '',
-            inquiry_type: 'new_installation',
-            status: 'pending',
-            spare_type: '',
-            spare_amount: 0,
-            notes: ''
-          })
-        }} 
-        title="Add New Enquiry"
+      <Modal
+        open={addModal}
+        onClose={() => { setAddModal(false); resetForm() }}
+        title={editingId ? 'Edit Enquiry' : 'Add New Enquiry'}
       >
         <div className="space-y-4">
           <input
@@ -631,82 +795,215 @@ export default function Enquiry() {
             onChange={(e) => setForm({ ...form, customer_mobile: e.target.value })}
             className="input"
           />
-          <input
-            type="text"
-            placeholder="Model (Optional)"
-            value={form.product_type}
-            onChange={(e) => setForm({ ...form, product_type: e.target.value })}
-            className="input"
-          />
-          <select
-            value={form.inquiry_type}
-            onChange={(e) => setForm({ ...form, inquiry_type: e.target.value })}
-            className="input"
-          >
-            <option value="new_installation">New Installation</option>
-            <option value="service_call">Service Call</option>
-            <option value="service">Service</option>
-            <option value="new_connection">New Connection</option>
-          </select>
-          <select
-            value={form.status}
-            onChange={(e) => setForm({ ...form, status: e.target.value })}
-            className="input"
-          >
-            <option value="pending">Pending</option>
-            <option value="assigned">Assigned</option>
-            <option value="need_to_followup">Need Follow-up</option>
-            <option value="completed">Completed</option>
-            <option value="rejected">Rejected</option>
-          </select>
-          <input
-            type="text"
-            placeholder="Spare Type (Optional)"
-            value={form.spare_type}
-            onChange={(e) => setForm({ ...form, spare_type: e.target.value })}
-            className="input"
-          />
-          <input
-            type="number"
-            placeholder="Spare Amount (₹) (Optional)"
-            value={form.spare_amount}
-            onChange={(e) => setForm({ ...form, spare_amount: e.target.value })}
-            className="input"
-            min="0"
-            step="100"
-          />
-          <textarea
-            placeholder="Notes (Optional)"
-            value={form.notes}
-            onChange={(e) => setForm({ ...form, notes: e.target.value })}
-            className="input"
-            rows="3"
-          ></textarea>
+
+          {/* Wants to buy toggle */}
+          <div>
+            <label className="label mb-1">Does the customer want to buy now?</label>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setForm({ ...form, wants_to_buy: true })}
+                className={`flex-1 py-2 rounded-lg border-2 font-medium transition ${
+                  form.wants_to_buy
+                    ? 'bg-green-50 border-green-500 text-green-700'
+                    : 'bg-white border-gray-200 text-gray-600 hover:bg-gray-50'
+                }`}
+              >
+                🛒 Yes, buying now
+              </button>
+              <button
+                type="button"
+                onClick={() => setForm({ ...form, wants_to_buy: false, items: [], spare_amount: '' })}
+                className={`flex-1 py-2 rounded-lg border-2 font-medium transition ${
+                  !form.wants_to_buy
+                    ? 'bg-amber-50 border-amber-500 text-amber-700'
+                    : 'bg-white border-gray-200 text-gray-600 hover:bg-gray-50'
+                }`}
+              >
+                📞 No, just enquiry
+              </button>
+            </div>
+          </div>
+
+          {/* Buy block — only when the customer is purchasing now */}
+          {form.wants_to_buy && (
+            <>
+              {/* Category selector */}
+              <div>
+                <label className="label mb-1">Category</label>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setForm({ ...form, category: 'spare' })}
+                    className={`flex-1 py-2 rounded-lg border-2 font-medium transition ${
+                      form.category === 'spare'
+                        ? 'bg-blue-50 border-blue-500 text-blue-700'
+                        : 'bg-white border-gray-200 text-gray-600 hover:bg-gray-50'
+                    }`}
+                  >
+                    🔧 Spare
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setForm({ ...form, category: 'cabinet' })}
+                    className={`flex-1 py-2 rounded-lg border-2 font-medium transition ${
+                      form.category === 'cabinet'
+                        ? 'bg-purple-50 border-purple-500 text-purple-700'
+                        : 'bg-white border-gray-200 text-gray-600 hover:bg-gray-50'
+                    }`}
+                  >
+                    🗄️ Cabinet
+                  </button>
+                </div>
+              </div>
+
+              {/* Inventory picker with search */}
+              <div>
+                <label className="label mb-1">Select {form.category === 'cabinet' ? 'Cabinet' : 'Spare'} from Inventory</label>
+                <input
+                  type="text"
+                  placeholder="Search inventory..."
+                  value={stockSearch}
+                  onChange={(e) => setStockSearch(e.target.value)}
+                  className="input mb-2"
+                />
+                <div className="border border-gray-200 rounded-lg max-h-48 overflow-y-auto divide-y divide-gray-100">
+                  {modalStock.length === 0 ? (
+                    <div className="px-3 py-4 text-xs text-gray-400 text-center">No matching inventory items</div>
+                  ) : (
+                    modalStock.map(item => {
+                      const selected = form.items.some(i => i.stock_id === item.id)
+                      const branchLabel = item.branch === 'head_office' ? '📦 Head Office' : '🏢 Branch 1'
+                      return (
+                        <button
+                          type="button"
+                          key={item.id}
+                          onClick={() => addItem(item)}
+                          className={`w-full text-left px-3 py-2 flex items-center justify-between gap-2 text-sm transition ${
+                            selected ? 'bg-blue-50' : 'hover:bg-gray-50'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2 min-w-0">
+                            {selected ? <span className="text-blue-600">✓</span> : <span className="text-gray-300">＋</span>}
+                            <span className="font-medium text-gray-800 truncate">{item.name}</span>
+                          </span>
+                          <span className="text-xs text-gray-500 whitespace-nowrap">
+                            {branchLabel} · Qty {item.qty} · ₹{item.selling_price}
+                          </span>
+                        </button>
+                      )
+                    })
+                  )}
+                </div>
+
+                {/* Selected items cart */}
+                {form.items.length > 0 && (
+                  <div className="mt-2 space-y-1">
+                    <div className="text-xs font-semibold text-gray-700">Selected ({form.items.length}):</div>
+                    {form.items.map(it => (
+                      <div key={it.stock_id} className="flex items-center justify-between gap-2 bg-blue-50 border border-blue-200 rounded px-2 py-1 text-sm">
+                        <span className="truncate font-medium text-gray-800">{it.name}</span>
+                        <span className="flex items-center gap-2 whitespace-nowrap">
+                          <input
+                            type="number"
+                            min="1"
+                            value={it.qty}
+                            onChange={(e) => setItemQty(it.stock_id, e.target.value)}
+                            className="input w-14 text-center py-0.5 text-xs"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => removeItem(it.stock_id)}
+                            className="text-red-500 hover:text-red-700 text-xs"
+                            title="Remove"
+                          >
+                            ✕
+                          </button>
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Amount */}
+              <div>
+                <label className="label mb-1">Amount (₹)</label>
+                <input
+                  type="number"
+                  placeholder="Enter amount"
+                  value={form.spare_amount}
+                  onChange={(e) => setForm({ ...form, spare_amount: e.target.value })}
+                  className="input"
+                  min="0"
+                  step="100"
+                />
+                {form.items.length > 0 && (
+                  <p className="text-xs text-gray-500 mt-1">
+                    Inventory list price: ₹{form.items.reduce((s, i) => s + (Number(i.price) || 0) * (Number(i.qty) || 1), 0).toLocaleString()}
+                  </p>
+                )}
+              </div>
+            </>
+          )}
+
+          {/* Inquiry Type */}
+          <div>
+            <label className="label mb-1">Inquiry Type</label>
+            <select
+              className="input"
+              value={form.inquiry_type}
+              onChange={(e) => setForm({ ...form, inquiry_type: e.target.value })}
+            >
+              <option value="new_installation">New Installation</option>
+              <option value="new_connection">New Connection</option>
+              <option value="service">Service</option>
+              <option value="service_call">Service Call</option>
+            </select>
+          </div>
+
+          {/* Source */}
+          <div>
+            <label className="label mb-1">Source</label>
+            <select
+              className="input"
+              value={form.source}
+              onChange={(e) => setForm({ ...form, source: e.target.value })}
+            >
+              {SOURCE_OPTIONS.map(s => (
+                <option key={s.value} value={s.value}>{s.label}</option>
+              ))}
+            </select>
+          </div>
+
+          {/* Status */}
+          <div>
+            <label className="label mb-1">Status</label>
+            <select
+              className="input"
+              value={form.status}
+              onChange={(e) => setForm({ ...form, status: e.target.value })}
+            >
+              <option value="pending">Pending</option>
+              <option value="assigned">Assigned</option>
+              <option value="need_to_followup">Follow-up</option>
+              <option value="completed">Completed</option>
+              <option value="rejected">Rejected</option>
+            </select>
+          </div>
         </div>
         <ModalFooter>
           <button
-            onClick={() => {
-              setAddModal(false)
-              setForm({
-                customer_name: '',
-                customer_mobile: '',
-                product_type: '',
-                inquiry_type: 'new_installation',
-                status: 'pending',
-                spare_type: '',
-                spare_amount: 0,
-                notes: ''
-              })
-            }}
+            onClick={() => { setAddModal(false); resetForm() }}
             className="px-4 py-2 text-xs font-medium text-gray-700 bg-gray-200 hover:bg-gray-300 rounded-lg transition-colors"
           >
             Cancel
           </button>
           <button
-            onClick={handleAddEnquiry}
+            onClick={handleSaveEnquiry}
             className="px-4 py-2 text-xs font-medium bg-blue-600 text-white hover:bg-blue-700 rounded-lg transition-colors"
           >
-            Add Enquiry
+            {editingId ? 'Save Changes' : 'Add Enquiry'}
           </button>
         </ModalFooter>
       </Modal>

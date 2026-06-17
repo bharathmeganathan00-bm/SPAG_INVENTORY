@@ -410,9 +410,9 @@ const AttendanceTracker = () => {
                           {request.request_type === 'permission' ? '⏱️ Permission' : '📅 Leave'}
                         </span>
                         <p className="mt-1 text-gray-700">
-                          {request.request_type === 'permission' 
+                          {request.request_type === 'permission'
                             ? `${request.permission_hours}h ${request.permission_minutes}m - ${request.permission_reason}`
-                            : `${request.leave_date} - ${request.leave_reason}`
+                            : `${request.leave_end_date && request.leave_end_date !== request.leave_date ? `${request.leave_date} → ${request.leave_end_date}` : request.leave_date} - ${request.leave_reason}`
                           }
                         </p>
                       </div>

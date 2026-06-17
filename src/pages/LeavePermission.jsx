@@ -7,7 +7,6 @@ import { fmt12 } from '../lib/utils'
 export default function LeavePermission() {
   const { user } = useAuth()
   const [requests, setRequests] = useState([])
-  const [myRequests, setMyRequests] = useState([])
   const [requestModal, setRequestModal] = useState(false)
   const [filterStatus, setFilterStatus] = useState('all')
   const [requestType, setRequestType] = useState('permission') // 'leave' or 'permission'
@@ -19,6 +18,7 @@ export default function LeavePermission() {
   
   // Leave fields
   const [leaveDate, setLeaveDate] = useState(new Date().toISOString().split('T')[0])
+  const [leaveEndDate, setLeaveEndDate] = useState(new Date().toISOString().split('T')[0])
   const [leaveReason, setLeaveReason] = useState('')
   
   const [approvalModal, setApprovalModal] = useState(null)
@@ -35,20 +35,16 @@ export default function LeavePermission() {
   }, [user])
 
   async function loadRequests() {
-    // Load all requests for manager, or only own requests for technician/admin
+    // Approvers (admin / manager) see every request so they can review them.
+    // A technician (submit-only) sees just their own requests.
     let query = supabase.from('leave_requests').select('*')
-    
-    if (canSubmitRequest) {
+
+    if (!canApprove) {
       query = query.eq('technician_id', user.id)
     }
-    
+
     const { data } = await query.order('requested_at', { ascending: false })
-    
-    if (canSubmitRequest) {
-      setMyRequests(data || [])
-    } else {
-      setRequests(data || [])
-    }
+    setRequests(data || [])
   }
 
   async function submitRequest() {
@@ -62,8 +58,12 @@ export default function LeavePermission() {
         return
       }
     } else {
-      if (!leaveDate || !leaveReason.trim()) {
+      if (!leaveDate || !leaveEndDate || !leaveReason.trim()) {
         alert('Please fill all fields')
+        return
+      }
+      if (leaveEndDate < leaveDate) {
+        alert('Leave end date cannot be before the start date')
         return
       }
     }
@@ -82,6 +82,7 @@ export default function LeavePermission() {
         payload.permission_reason = permissionReason
       } else {
         payload.leave_date = leaveDate
+        payload.leave_end_date = leaveEndDate
         payload.leave_reason = leaveReason
       }
 
@@ -183,10 +184,11 @@ export default function LeavePermission() {
     setPermissionMinutes(0)
     setPermissionReason('')
     setLeaveDate(new Date().toISOString().split('T')[0])
+    setLeaveEndDate(new Date().toISOString().split('T')[0])
     setLeaveReason('')
   }
 
-  const filtered = (canSubmitRequest ? myRequests : requests)
+  const filtered = requests
     .filter(r => filterStatus === 'all' ? true : r.status === filterStatus)
 
   const STATUS_COLORS = {
@@ -255,7 +257,9 @@ export default function LeavePermission() {
                       </span>
                     ) : (
                       <span className="font-mono bg-purple-50 px-2 py-1 rounded">
-                        {r.leave_date}
+                        {r.leave_end_date && r.leave_end_date !== r.leave_date
+                          ? `${r.leave_date} → ${r.leave_end_date}`
+                          : r.leave_date}
                       </span>
                     )}
                   </td>
@@ -266,14 +270,18 @@ export default function LeavePermission() {
                     </span>
                   </td>
                   <td className="td text-gray-500 text-xs">{fmt12(r.requested_at)}</td>
-                  {canApprove && r.status === 'pending' && (
+                  {canApprove && (
                     <td className="td">
-                      <button 
-                        className="btn btn-sm text-blue-600"
-                        onClick={() => setApprovalModal(r)}
-                      >
-                        Review
-                      </button>
+                      {r.status === 'pending' && r.technician_id !== user.id ? (
+                        <button
+                          className="btn btn-sm text-blue-600"
+                          onClick={() => setApprovalModal(r)}
+                        >
+                          Review
+                        </button>
+                      ) : (
+                        <span className="text-gray-300">—</span>
+                      )}
                     </td>
                   )}
                 </tr>
@@ -364,15 +372,36 @@ export default function LeavePermission() {
             {/* Leave Fields */}
             {requestType === 'leave' && (
               <>
-                <div>
-                  <label className="label">Leave Date</label>
-                  <input 
-                    type="date" 
-                    className="input"
-                    value={leaveDate}
-                    onChange={e => setLeaveDate(e.target.value)}
-                  />
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="label">From Date</label>
+                    <input
+                      type="date"
+                      className="input"
+                      value={leaveDate}
+                      onChange={e => {
+                        const v = e.target.value
+                        setLeaveDate(v)
+                        if (leaveEndDate < v) setLeaveEndDate(v) // keep the range valid
+                      }}
+                    />
+                  </div>
+                  <div>
+                    <label className="label">To Date</label>
+                    <input
+                      type="date"
+                      className="input"
+                      min={leaveDate}
+                      value={leaveEndDate}
+                      onChange={e => setLeaveEndDate(e.target.value)}
+                    />
+                  </div>
                 </div>
+                {leaveDate && leaveEndDate && leaveEndDate >= leaveDate && (
+                  <p className="text-xs text-gray-500">
+                    Total: {Math.round((new Date(leaveEndDate) - new Date(leaveDate)) / 86400000) + 1} full day(s)
+                  </p>
+                )}
                 <div>
                   <label className="label">Reason</label>
                   <textarea 
@@ -421,7 +450,11 @@ export default function LeavePermission() {
               <>
                 <div>
                   <span className="text-xs text-gray-600">Date:</span>
-                  <p className="font-mono font-medium">{approvalModal.leave_date}</p>
+                  <p className="font-mono font-medium">
+                    {approvalModal.leave_end_date && approvalModal.leave_end_date !== approvalModal.leave_date
+                      ? `${approvalModal.leave_date} → ${approvalModal.leave_end_date}`
+                      : approvalModal.leave_date}
+                  </p>
                 </div>
                 <div>
                   <span className="text-xs text-gray-600">Reason:</span>

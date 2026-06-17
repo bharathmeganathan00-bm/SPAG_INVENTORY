@@ -24,18 +24,20 @@ export default function Customers() {
   const [spareItems, setSpareItems] = useState([])
   const [allLocationsStock, setAllLocationsStock] = useState([])
   const [search, setSearch]       = useState('')
+  const [cabinetSearch, setCabinetSearch] = useState('')
   const [filterStatus, setFilter] = useState('all')
   const [filterSource, setFilterSource] = useState('all')
   const [filterFromDate, setFilterFromDate] = useState('')
   const [filterToDate, setFilterToDate] = useState('')
-  const [sortBy, setSortBy] = useState('name')
-  const [sortDir, setSortDir] = useState('asc')
+  const [sortBy, setSortBy] = useState('customer_id')
+  const [sortDir, setSortDir] = useState('desc')
   const [addModal, setAddModal]   = useState(false)
   const [editModal, setEditModal] = useState(null)
   const [profile, setProfile]     = useState(null)
   const [statusModal, setStatusModal] = useState(null)
   const [payModal, setPayModal]   = useState(null)
   const [purifierModal, setPurifierModal] = useState(null)
+  const [productsModal, setProductsModal] = useState(null) // Full purchased-products breakdown popup
   const [componentModal, setComponentModal] = useState(null)
   const [sparesEditModal, setSparesEditModal] = useState(null) // For editing service call spares
   const [editServiceCallMenu, setEditServiceCallMenu] = useState(null) // Track which service call's menu is open
@@ -60,6 +62,11 @@ export default function Customers() {
   }, [activeTab, branchFilter, addModal])
 
   async function load() {
+    // Fetch ALL stock items from all branches for model lookup (needed for cabinet names)
+    // Fetch without business filter to ensure we get all stock items for lookup
+    const { data: allModelsData } = await supabase.from('stock').select('*').order('branch').order('category')
+    
+    // Also keep branch-specific models for spares display
     const { data: modelsData } = await supabase.from('stock').select('*').eq('branch', branchFilter === 'all' ? 'branch_1' : branchFilter).order('category')
     setSpareItems(modelsData || [])
 
@@ -97,14 +104,14 @@ export default function Customers() {
 
     const customers = allCustomers
     customers.forEach(c => {
-      const spare = modelsData.find(m => m.id === c.purifier_model_id)
+      const spare = allModelsData.find(m => m.id === c.purifier_model_id)
       c.purifier_model_name = spare ? spare.name : 'Unknown'
     })
     const customerIds = customers.map(c => c.id)
     if (customerIds.length > 0) {
       const [purifiersResponse, serviceCallsResponse] = await Promise.all([
         supabase.from('purifiers').select('id,customer_id,model,serial_no,installed_date,interval_days,total_services,status,image_url'),
-        supabase.from('service_calls').select('id,customer_id,pending_amount,call_datetime,total_amount,status')
+        supabase.from('service_calls').select('id,customer_id,pending_amount,call_datetime,total_amount,status,spares_replaced')
       ])
       const purifiersData = purifiersResponse.data || []
       const serviceCallsData = serviceCallsResponse.data || []
@@ -113,7 +120,11 @@ export default function Customers() {
       purifiersData.filter(p => customerIds.includes(p.customer_id)).forEach(p => {
         if (!purifiersMap[p.customer_id]) purifiersMap[p.customer_id] = []
         const idToMatch = p.model
-        const spare = modelsData.find(m => m.id === idToMatch)
+        // Try to match by UUID first, then by name (in case model stores product codes)
+        let spare = allModelsData.find(m => m.id === idToMatch)
+        if (!spare && idToMatch) {
+          spare = allModelsData.find(m => m.name === idToMatch)
+        }
         p.model_name = spare ? spare.name : (p.model || 'Unknown')
         purifiersMap[p.customer_id].push(p)
       })
@@ -122,24 +133,53 @@ export default function Customers() {
         if (!serviceCallsMap[s.customer_id]) serviceCallsMap[s.customer_id] = []
         serviceCallsMap[s.customer_id].push(s)
       })
+      // Lookup of stock item by name (lowercased) so we can tell which spares are Cabinets
+      const stockByName = {}
+      allModelsData.forEach(m => { if (m.name) stockByName[m.name.toLowerCase()] = m })
       customers.forEach(c => {
         c.purifiers = purifiersMap[c.id] || []
         c.service_calls = serviceCallsMap[c.id] || []
+        // Derive the cabinet(s) actually chosen when this customer was added, from the
+        // spares recorded on their service calls (same source as the History view).
+        const cabinetNames = []
+        const seen = new Set()
+        c.service_calls.forEach(sc => {
+          if (!sc.spares_replaced) return
+          sc.spares_replaced.split(',').forEach(part => {
+            const name = part.trim()
+              .replace(/^(installation|service)\s*:\s*/i, '') // drop leading "Installation:"/"Service:" label
+              .replace(/\s*\(x\d+\)\s*$/i, '')                 // drop trailing "(xN)" quantity
+              .trim()
+            if (!name) return
+            const item = stockByName[name.toLowerCase()]
+            if (item && item.category === 'Cabinet' && !seen.has(item.name.toLowerCase())) {
+              seen.add(item.name.toLowerCase())
+              cabinetNames.push(item.name)
+            }
+          })
+        })
+        c.cabinet_names = cabinetNames
       })
     }
     setCustomers(customers)
   }
 
   async function openProfile(cid) {
-    const [cr, sr, pr] = await Promise.all([
+    const [cr, sr, pr, modelsResp] = await Promise.all([
       supabase.from('customers').select('*').eq('id',cid).single(),
       supabase.from('service_calls').select('*, app_users(name)').eq('customer_id',cid).order('call_datetime',{ascending:false}),
       supabase.from('purifiers').select('*').eq('customer_id',cid),
+      supabase.from('stock').select('*')
     ])
     const purifs = pr.data || []
+    const allModels = modelsResp.data || []
     purifs.forEach(p => {
       const idToMatch = p.model
-      const spare = spareItems.find(m => m.id === idToMatch)
+      // Try to match by UUID first, then by name (in case model stores product codes)
+      let spare = allModels.find(m => m.id === idToMatch)
+      if (!spare && idToMatch) {
+        spare = allModels.find(m => m.name === idToMatch)
+      }
       p.model_name = spare ? spare.name : (p.model || 'Unknown')
     })
     setProfile({ cust: cr.data, svcs: sr.data||[], purifs })
@@ -185,6 +225,25 @@ export default function Customers() {
       if (!newCust) {
         alert('Error: Customer was not created properly')
         return
+      }
+      
+      // Save selected cabinets to purifiers table
+      const cabinetSpares = selectedSpares.filter(s => s.category === 'Cabinet')
+      if (cabinetSpares.length > 0) {
+        for (const cabinet of cabinetSpares) {
+          const today = new Date().toISOString().split('T')[0]
+          const { error: purifierError } = await supabase.from('purifiers').insert({
+            customer_id: newCust.id,
+            model: cabinet.id, // Save the stock item ID as the model reference
+            serial_no: `SN-${Date.now()}`, // Default serial number, user can edit later
+            installed_date: today,
+            status: 'active'
+          })
+          
+          if (purifierError) {
+            console.warn(`Could not save cabinet ${cabinet.name}:`, purifierError.message)
+          }
+        }
       }
       
       if (totalAmount > 0) {
@@ -300,7 +359,7 @@ export default function Customers() {
     if (!editModal || !editModal.name || !editModal.mobile) return
     try {
       // Only include valid customer table columns - exclude computed/related fields
-      const { id, purifier_model_name, purifiers, service_calls, pending_amount, total_amount, initial_amount, mention, ...updates } = editModal
+      const { id, purifier_model_name, purifiers, service_calls, cabinet_names, pending_amount, total_amount, initial_amount, mention, ...updates } = editModal
       
       const { error: updateError } = await supabase.from('customers').update(updates).eq('id', id)
       
@@ -382,6 +441,17 @@ export default function Customers() {
       completed_at:    pending===0?new Date().toISOString():null,
       completed_by_name: pending===0?user.name:null,
     }).eq('id', payModal.id)
+    
+    await supabase.from('update_log').insert({
+      by_user_id: user.id,
+      by_name: user.name,
+      by_role: user.role,
+      category: 'service_call',
+      branch: profile?.cust?.branch || branchFilter,
+      description: `Payment edited for customer: ${profile?.cust?.name || 'Unknown'} - Total Amount: ₹${payModal.total_amount}, Received: ₹${rcvd}, Remaining: ₹${pending} (Payment Mode: ${payModal.payment_mode})`,
+      logged_at: new Date().toISOString()
+    })
+    
     setPayModal(null)
     if (profile) await openProfile(profile.cust.id)
     load()
@@ -392,6 +462,17 @@ export default function Customers() {
       received_amount: totalAmount, pending_amount: 0, status:'complete',
       completed_at: new Date().toISOString(), completed_by_name: user.name,
     }).eq('id', svcId)
+    
+    await supabase.from('update_log').insert({
+      by_user_id: user.id,
+      by_name: user.name,
+      by_role: user.role,
+      category: 'service_call',
+      branch: profile?.cust?.branch || branchFilter,
+      description: `Marked fully paid: ₹${totalAmount} - Customer: ${profile?.cust?.name || 'Unknown'} - Payment Status: COMPLETED`,
+      logged_at: new Date().toISOString()
+    })
+    
     if (custId) await openProfile(custId)
     load()
   }
@@ -409,17 +490,142 @@ export default function Customers() {
       spares_replaced: sparesString || null
     }).eq('id', sparesEditModal.id)
 
+    // Parse old spares from the modal
+    const oldSpares = sparesEditModal.spares 
+      ? sparesEditModal.spares.split(',').map(item => {
+          const match = item.trim().match(/^(.*?)\s*\(x(\d+)\)$/);
+          if (match) {
+            return { name: match[1].trim(), qty: parseInt(match[2]) };
+          }
+          return null;
+        }).filter(Boolean)
+      : [];
+
+    // Compare old and new spares
+    const added = [];
+    const removed = [];
+    const updated = [];
+
+    // Find added and updated
+    serviceSparesSelection.forEach(newSpare => {
+      const oldSpare = oldSpares.find(o => o.name === newSpare.name);
+      if (!oldSpare) {
+        added.push(`${newSpare.name} (x${newSpare.qty})`);
+      } else if (oldSpare.qty !== newSpare.qty) {
+        updated.push(`${newSpare.name}: ${oldSpare.qty}x → ${newSpare.qty}x`);
+      }
+    });
+
+    // Find removed
+    oldSpares.forEach(oldSpare => {
+      const newSpare = serviceSparesSelection.find(n => n.name === oldSpare.name);
+      if (!newSpare) {
+        removed.push(`${oldSpare.name} (x${oldSpare.qty})`);
+      }
+    });
+
+    // --- Auto-adjust inventory for the difference between old and new spares ---
+    // Net additional quantity consumed per stock item: positive = consume more (reduce stock),
+    // negative = consumed less / removed (return stock).
+    const custBranch = profile?.cust?.branch || branchFilter
+    const resolveStock = (name, preferId, preferBranch) => {
+      if (preferId) {
+        const byId = allLocationsStock.find(s => s.id === preferId)
+        if (byId) return byId
+      }
+      const byBranch = allLocationsStock.find(s => s.name === name && s.branch === (preferBranch || custBranch))
+      if (byBranch) return byBranch
+      return allLocationsStock.find(s => s.name === name) || null
+    }
+
+    const deltas = {} // stockId -> { item, diff }
+    const addDelta = (item, diff) => {
+      if (!item || !diff) return
+      if (!deltas[item.id]) deltas[item.id] = { item, diff: 0 }
+      deltas[item.id].diff += diff
+    }
+    serviceSparesSelection.forEach(ns => {
+      const old = oldSpares.find(o => o.name === ns.name)
+      const diff = Number(ns.qty) - (old ? Number(old.qty) : 0)
+      if (diff !== 0) addDelta(resolveStock(ns.name, ns.id, ns.branch), diff)
+    })
+    oldSpares.forEach(os => {
+      const stillSelected = serviceSparesSelection.find(ns => ns.name === os.name)
+      if (!stillSelected) addDelta(resolveStock(os.name, null, null), -Number(os.qty))
+    })
+
+    for (const { item, diff } of Object.values(deltas)) {
+      try {
+        const { data: stockItem, error: fetchError } = await supabase
+          .from('stock').select('*').eq('id', item.id).single()
+        if (fetchError || !stockItem) {
+          console.warn(`Could not fetch stock item ${item.id}:`, fetchError?.message)
+          continue
+        }
+        const before = Number(stockItem.qty) || 0
+        const after  = before - diff // diff>0 reduces stock, diff<0 returns stock
+        const { error: updateError } = await supabase.from('stock').update({
+          qty: after,
+          last_updated_by: user.name,
+          last_updated_at: new Date().toISOString()
+        }).eq('id', item.id)
+        if (updateError) {
+          console.warn(`Could not update stock for ${stockItem.name}:`, updateError.message)
+          continue
+        }
+        await supabase.from('stock_movements').insert({
+          stock_id: item.id,
+          stock_name: stockItem.name,
+          business: stockItem.business,
+          branch: stockItem.branch,
+          type: diff > 0 ? 'dispatch' : 'receive',
+          qty_change: -diff, // negative when reducing stock, positive when returning
+          qty_before: before,
+          qty_after: after,
+          selling_price: stockItem.selling_price || 0,
+          note: `Spares edited for customer ${profile?.cust?.name || ''} (${diff > 0 ? 'used' : 'returned'} ${Math.abs(diff)})`,
+          by_name: user.name,
+          by_role: user.role
+        })
+      } catch (err) {
+        console.warn(`Could not adjust stock for ${item.name}:`, err.message)
+      }
+    }
+
+    // Build detailed description
+    let detailedDescription = `Spares edited for customer: ${profile?.cust?.name || 'Unknown'}`;
+    const changesList = [];
+    
+    if (added.length > 0) {
+      changesList.push(`Added: ${added.join(', ')}`);
+    }
+    if (updated.length > 0) {
+      changesList.push(`Updated: ${updated.join(', ')}`);
+    }
+    if (removed.length > 0) {
+      changesList.push(`Removed: ${removed.join(', ')}`);
+    }
+    
+    if (changesList.length > 0) {
+      detailedDescription += ` - ${changesList.join(' | ')}`;
+    } else if (serviceSparesSelection.length === 0 && oldSpares.length > 0) {
+      detailedDescription += ` - All spares cleared`;
+    }
+    
     await supabase.from('update_log').insert({
       by_user_id: user.id,
       by_name: user.name,
       by_role: user.role,
       category: 'service_call',
-      description: `Updated spares for service call: ${sparesString || 'None'}`
+      branch: profile?.cust?.branch || branchFilter,
+      description: detailedDescription,
+      logged_at: new Date().toISOString()
     })
 
     setSparesEditModal(null)
     setServiceSparesSelection([])
     if (profile) await openProfile(profile.cust.id)
+    load() // refresh customers + stock snapshot so the change is reflected immediately
   }
 
   // Purifier management
@@ -519,6 +725,16 @@ export default function Customers() {
       return inCustomer
     })
     .filter(c => {
+      const cabinetTerm = cabinetSearch.toLowerCase().trim()
+      if (!cabinetTerm) return true
+
+      // Search the same cabinet names shown in the table (with purifier fallback)
+      const names = (c.cabinet_names || []).length > 0
+        ? c.cabinet_names
+        : (c.purifiers || []).map(p => p.model_name).filter(Boolean)
+      return names.some(n => n.toLowerCase().includes(cabinetTerm))
+    })
+    .filter(c => {
       if (!filterFromDate && !filterToDate) return true
       const customerDate = new Date(c.since)
       if (filterFromDate && customerDate < new Date(filterFromDate)) return false
@@ -529,6 +745,10 @@ export default function Customers() {
       let aVal, bVal
       
       switch(sortBy) {
+        case 'customer_id':
+          aVal = parseInt(a.customer_id?.match(/\d+/)?.[0] || '0')
+          bVal = parseInt(b.customer_id?.match(/\d+/)?.[0] || '0')
+          break
         case 'name':
           aVal = a.name.toLowerCase()
           bVal = b.name.toLowerCase()
@@ -703,6 +923,7 @@ export default function Customers() {
           value={sortBy}
           onChange={e => setSortBy(e.target.value)}
         >
+          <option value="customer_id">Customer ID</option>
           <option value="name">Name</option>
           <option value="since">Since (Date Joined)</option>
           <option value="mobile">Mobile</option>
@@ -729,7 +950,7 @@ export default function Customers() {
       <div className="hidden md:block bg-white border border-gray-100 rounded-xl overflow-hidden overflow-x-auto">
         <table className="w-full text-xs min-w-max">
           <thead><tr>
-            <th className="th">Customer ID</th><th className="th">Name</th><th className="th">Since</th><th className="th">Mobile</th><th className="th">Area</th><th className="th">Address</th><th className="th">Type</th><th className="th">Purchased Products</th><th className="th">Components/Services</th><th className="th">Source</th>
+            <th className="th">Customer ID</th><th className="th">Name</th><th className="th">Since</th><th className="th">Mobile</th><th className="th">Area</th><th className="th">Address</th><th className="th">Type</th><th className="th">Purchased Products</th><th className="th">Source</th>
             <th className="th">Last service</th><th className="th">Follow-up</th>
             <th className="th">Pending ₹</th><th className="th">Status</th><th className="th"></th>
           </tr></thead>
@@ -745,7 +966,7 @@ export default function Customers() {
               return(
                 <tr key={c.id} className={`hover:bg-gray-50 ${c.status==='rejected'?'opacity-60':''}`}>
                   <td className="td">
-                    <div className="text-xs font-medium text-blue-600 bg-blue-50 px-2 py-1 rounded">{c.customer_id || '—'}</div>
+                    <div className="text-sm font-bold text-blue-600 bg-blue-50 px-3 py-2 rounded border border-blue-200 min-w-[80px] text-center">{c.customer_id || '—'}</div>
                   </td>
                   <td className="td">
                     <div className="font-medium">{c.name}</div>
@@ -756,15 +977,27 @@ export default function Customers() {
                   <td className="td">{c.address}</td>
                   <td className="td"><span className={`badge ${c.type==='installation'?'bg-purple-100 text-purple-700 border border-purple-200':'bg-green-100 text-green-700 border border-green-200'}`}>{c.type==='installation'?'📦 Installation':'🔧 Service'}</span></td>
 
-                  <td className="td text-xs space-y-1">
+                  <td className="td text-xs">
                     {(c.service_calls||[]).length > 0 ? (
-                      <div className="space-y-1">
-                        {(c.service_calls||[]).map((s,idx)=>(
-                          <div key={idx} className="border-l-2 border-blue-300 pl-2">
-                            <div className="font-medium text-gray-700">{s.spares_replaced || 'Service'}</div>
-                            <div className="text-blue-600 font-semibold">{fmtM(s.total_amount)}</div>
-                          </div>
-                        ))}
+                      <div className="space-y-1.5 max-w-[200px]">
+                        {(c.service_calls||[]).map((s,idx)=>{
+                          const items = (s.spares_replaced||'')
+                            .replace(/^(installation|service)\s*:\s*/i,'')
+                            .split(',').map(x=>x.trim()).filter(Boolean)
+                          const first = (items[0] || 'Service').replace(/\s*\(x\d+\)\s*$/i,'')
+                          const more = items.length > 1 ? ` +${items.length-1} more` : ''
+                          return (
+                            <div key={idx} className="border-l-2 border-blue-300 pl-2">
+                              <div className="text-blue-600 font-semibold">{fmtM(s.total_amount)}</div>
+                              <div className="truncate text-gray-700" title={s.spares_replaced || 'Service'}>{first}{more}</div>
+                            </div>
+                          )
+                        })}
+                        <button
+                          className="text-blue-500 hover:underline font-medium"
+                          onClick={()=>setProductsModal({ name:c.name, customer_id:c.customer_id, calls:(c.service_calls||[]) })}>
+                          🛒 View products
+                        </button>
                       </div>
                     ) : (
                       <span className="text-gray-400">—</span>
@@ -907,6 +1140,56 @@ export default function Customers() {
         )}
       </div>
 
+      {/* Purchased products detail modal */}
+      {productsModal&&(
+        <Modal title={`Purchased products — ${productsModal.name}${productsModal.customer_id ? ` (${productsModal.customer_id})` : ''}`} onClose={()=>setProductsModal(null)} size="lg">
+          <div className="space-y-3">
+            {(productsModal.calls||[]).length === 0 && (
+              <p className="text-sm text-gray-400">No products recorded.</p>
+            )}
+            {(productsModal.calls||[])
+              .slice()
+              .sort((a,b)=>new Date(b.call_datetime)-new Date(a.call_datetime))
+              .map((s,idx)=>{
+                const isService = /^\s*service\s*:/i.test(s.spares_replaced||'')
+                const items = (s.spares_replaced||'')
+                  .replace(/^(installation|service)\s*:\s*/i,'')
+                  .split(',').map(x=>x.trim()).filter(Boolean)
+                return (
+                  <div key={idx} className="border border-gray-200 rounded-lg p-3">
+                    <div className="flex items-center justify-between mb-2">
+                      <span className={`badge ${isService?'bg-green-100 text-green-700 border border-green-200':'bg-purple-100 text-purple-700 border border-purple-200'}`}>
+                        {isService?'🔧 Service':'📦 Installation'}
+                      </span>
+                      <span className="text-blue-600 font-semibold text-sm">{fmtM(s.total_amount)}</span>
+                    </div>
+                    <div className="text-xs text-gray-400 mb-2">{fmt12(s.call_datetime)}</div>
+                    {items.length > 0 ? (
+                      <ul className="space-y-1">
+                        {items.map((it,i)=>{
+                          const qty  = (it.match(/\(x(\d+)\)/i)||[])[0] || ''
+                          const name = it.replace(/\s*\(x\d+\)\s*$/i,'')
+                          return (
+                            <li key={i} className="flex justify-between items-center text-sm border-b border-gray-100 pb-1 last:border-0">
+                              <span className="text-gray-700">{name}</span>
+                              {qty && <span className="text-gray-400 text-xs whitespace-nowrap ml-2">{qty}</span>}
+                            </li>
+                          )
+                        })}
+                      </ul>
+                    ) : (
+                      <p className="text-sm text-gray-400">No items listed.</p>
+                    )}
+                  </div>
+                )
+              })}
+          </div>
+          <ModalFooter>
+            <button className="btn" onClick={()=>setProductsModal(null)}>Close</button>
+          </ModalFooter>
+        </Modal>
+      )}
+
       {/* Add customer modal */}
       {addModal&&(
         <Modal title={`Add ${activeTab.toUpperCase()} customer`} onClose={()=>{setAddModal(false); setSelectedCategory(''); setCategorySearch(''); setSelectedSpares([])}}>
@@ -1044,7 +1327,7 @@ export default function Customers() {
                                               if (exists) {
                                                 return s.map(x => x.id === item.id ? {...x, qty: newQty} : x);
                                               } else {
-                                                return [...s, {id: item.id, name: item.name, qty: newQty, branch: item.branch}];
+                                                return [...s, {id: item.id, name: item.name, qty: newQty, branch: item.branch, category: item.category}];
                                               }
                                             });
                                           }

@@ -6,6 +6,7 @@ import { format, startOfMonth, endOfMonth, getDaysInMonth, getDay, subMonths, ad
 
 export default function Updates() {
   const { inventoryLocation, setInventoryLocation } = useBusiness()
+  const [branchView, setBranchView] = useState('all') // 'all', 'head_office', 'branch_1'
   const [logs, setLogs]           = useState([])
   const [stockMovements, setStockMovements] = useState([])
   const [enquiries, setEnquiries] = useState([])
@@ -17,27 +18,48 @@ export default function Updates() {
   const [roleFilter, setRole]     = useState('all')
   const [loading, setLoading]     = useState(true)
 
-  useEffect(() => { load() }, [monthDate, inventoryLocation])
+  useEffect(() => { load() }, [monthDate, branchView])
 
   async function load() {
     setLoading(true)
     const start = format(startOfMonth(monthDate),'yyyy-MM-dd')
     const end   = format(endOfMonth(monthDate),'yyyy-MM-dd')+'T23:59:59'
-    const [logsRes, movementsRes, enquiriesRes] = await Promise.all([
-      supabase.from('update_log').select('*')
-        .gte('logged_at', start).lte('logged_at', end)
-        .eq('branch', inventoryLocation)
-        .order('logged_at',{ascending:false}),
-      supabase.from('stock_movements').select('*')
+    
+    // Get all logs for the month
+    const logsRes = await supabase.from('update_log').select('*')
+      .gte('logged_at', start).lte('logged_at', end)
+      .order('logged_at',{ascending:false})
+    
+    // Filter logs based on branch view selection
+    const allLogs = logsRes.data || []
+    let logsData = []
+    
+    if (branchView === 'all') {
+      // Show all logs (both branches)
+      logsData = allLogs
+    } else {
+      // Show logs for specific branch
+      logsData = allLogs.filter(log =>
+        log.category === 'service_call' || log.category === 'enquiry' || log.branch === branchView
+      )
+    }
+    
+    // Stock movements are branch-specific
+    let movementsData = []
+    if (branchView !== 'all') {
+      const movementsRes = await supabase.from('stock_movements').select('*')
         .gte('created_at', start).lte('created_at', end)
-        .eq('branch', inventoryLocation)
-        .order('created_at',{ascending:false}),
-      supabase.from('call_enquiries').select('*')
-        .gte('created_at', start).lte('created_at', end)
+        .eq('branch', branchView)
         .order('created_at',{ascending:false})
-    ])
-    setLogs(logsRes.data||[])
-    setStockMovements(movementsRes.data||[])
+      movementsData = movementsRes.data || []
+    }
+    
+    const enquiriesRes = await supabase.from('call_enquiries').select('*')
+      .gte('created_at', start).lte('created_at', end)
+      .order('created_at',{ascending:false})
+    
+    setLogs(logsData)
+    setStockMovements(movementsData)
     setEnquiries(enquiriesRes.data||[])
     setLoading(false)
   }
@@ -72,7 +94,7 @@ export default function Updates() {
     byCategory[cat].push(l)
   })
 
-  const CAT_ICONS = { stock:'📦', bagstock:'🎒', job:'🔧', zone:'📍', settings:'⚙️', customer:'👤', payment:'💳', leave:'📋', attendance:'📍', enquiry:'❓' }
+  const CAT_ICONS = { stock:'📦', bagstock:'🎒', job:'🔧', zone:'📍', settings:'⚙️', customer:'👤', payment:'💳', leave:'📋', attendance:'📍', enquiry:'❓', service_call:'🔧' }
 
   return (
     <div>
@@ -80,12 +102,16 @@ export default function Updates() {
         <div className="flex items-center gap-3">
           <h1 className="page-title mb-0">Updates</h1>
           <div className="flex rounded-lg overflow-hidden border border-gray-200 text-xs">
-            <button onClick={()=>setInventoryLocation('head_office')}
-              className={`px-4 py-1.5 font-medium transition-colors ${inventoryLocation==='head_office'?'bg-purple-500 text-white':'bg-white text-gray-500 hover:bg-gray-50'}`}>
+            <button onClick={()=>{setBranchView('all');setSel(null);setSelCat(null)}}
+              className={`px-4 py-1.5 font-medium transition-colors ${branchView==='all'?'bg-blue-500 text-white':'bg-white text-gray-500 hover:bg-gray-50'}`}>
+              📊 Both Branches
+            </button>
+            <button onClick={()=>{setBranchView('head_office');setSel(null);setSelCat(null)}}
+              className={`px-4 py-1.5 font-medium transition-colors ${branchView==='head_office'?'bg-purple-500 text-white':'bg-white text-gray-500 hover:bg-gray-50'}`}>
               📦 Head Office
             </button>
-            <button onClick={()=>setInventoryLocation('branch_1')}
-              className={`px-4 py-1.5 font-medium transition-colors ${inventoryLocation!=='head_office'?'bg-green-500 text-white':'bg-white text-gray-500 hover:bg-gray-50'}`}>
+            <button onClick={()=>{setBranchView('branch_1');setSel(null);setSelCat(null)}}
+              className={`px-4 py-1.5 font-medium transition-colors ${branchView==='branch_1'?'bg-green-500 text-white':'bg-white text-gray-500 hover:bg-gray-50'}`}>
               🏢 Branch 1
             </button>
           </div>
@@ -100,7 +126,7 @@ export default function Updates() {
       {/* Calendar */}
       <div className="card">
         <div className="text-xs font-medium text-gray-500 mb-3">
-          Permanent change log for <strong>{inventoryLocation === 'head_office' ? '🏛️ Head Office' : '🏢 Branch 1'}</strong> — click a highlighted date to see all changes
+          Permanent change log for <strong>{branchView === 'all' ? '📊 Both Branches' : (branchView === 'head_office' ? '📦 Head Office' : '🏢 Branch 1')}</strong> — click a highlighted date to see all changes
         </div>
 
         <div className="grid grid-cols-7 gap-1 mb-1">
@@ -229,7 +255,7 @@ export default function Updates() {
 
       {!selectedDate && !loading && !selectedCat && (
         <div className="card text-center py-10">
-          <p className="text-sm text-gray-400">Click a highlighted date or a category to see all changes for <strong>{inventoryLocation === 'head_office' ? '🏛️ Head Office' : '🏢 Branch 1'}</strong></p>
+          <p className="text-sm text-gray-400">Click a highlighted date or a category to see all changes for <strong>{branchView === 'all' ? '📊 Both Branches' : (branchView === 'head_office' ? '📦 Head Office' : '🏢 Branch 1')}</strong></p>
           <p className="text-xs text-gray-300 mt-1">Blue dates have recorded activity · {logs.length} entries this month</p>
         </div>
       )}

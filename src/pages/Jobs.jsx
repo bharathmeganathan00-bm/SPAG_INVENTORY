@@ -291,11 +291,11 @@ export default function Jobs() {
               <div className="flex gap-2">
                 <div className="flex-1">
                   <div className="text-xs text-gray-500 mb-1">Hours</div>
-                  <input type="number" min="0" className="input" placeholder="0" value={form.working_hours} onChange={e=>setForm(f=>({...f,working_hours:e.target.value||0}))}/>
+                  <input type="number" min="0" className="input" placeholder="0" value={form.working_hours} onChange={e=>setForm(f=>({...f,working_hours:e.target.value}))}/>
                 </div>
                 <div className="flex-1">
                   <div className="text-xs text-gray-500 mb-1">Minutes</div>
-                  <input type="number" min="0" max="59" className="input" placeholder="0" value={form.working_minutes} onChange={e=>setForm(f=>({...f,working_minutes:e.target.value||0}))}/>
+                  <input type="number" min="0" max="59" className="input" placeholder="0" value={form.working_minutes} onChange={e=>setForm(f=>({...f,working_minutes:e.target.value}))}/>
                 </div>
               </div>
             </div>

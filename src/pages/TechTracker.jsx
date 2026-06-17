@@ -48,6 +48,9 @@ export default function TechTracker() {
   const [jobPauses, setJobPauses]   = useState({})
   const [detailJob, setDetailJob]   = useState(null)
   const [componentCategories, setComponentCategories] = useState(['Cabinet', 'Membrane', 'Pump', 'Pre Carbon', 'Sediment', 'Post Carbon'])
+  const [invItems, setInvItems] = useState([]) // inventory items (except cabinets) for the report picker — display only
+  const [invSearch, setInvSearch] = useState('')
+  const [invCategory, setInvCategory] = useState('membrane')
 
   const isTech = user.role === 'technician'
   const isMgr  = user.role === 'manager' || user.role === 'admin'
@@ -76,6 +79,21 @@ export default function TechTracker() {
     const pm = {}
     ;(pauses.data||[]).forEach(p => { pm[p.job_id] = p })
     setJobPauses(pm)
+
+    // Inventory items (everything except cabinets) for the service-report picker — display only, never reduces stock
+    const { data: stockData } = await supabase.from('stock').select('name,category')
+    const seen = new Set()
+    const invList = []
+    ;(stockData || []).forEach(s => {
+      if (!s.name) return
+      if ((s.category || '').toLowerCase() === 'cabinet') return
+      const key = s.name.toLowerCase()
+      if (seen.has(key)) return
+      seen.add(key)
+      invList.push({ name: s.name, category: s.category || 'Other' })
+    })
+    invList.sort((a, b) => a.name.localeCompare(b.name))
+    setInvItems(invList)
   }
 
   async function acceptJob(job) {
@@ -138,11 +156,11 @@ export default function TechTracker() {
     setCompForm({
       services_done: [],
       components_installed: componentsInit,
+      inv_items: [],
       spares_used: '',
       problems_faced: '',
       cash_collected: '',
       tds_raw_water: '',
-      tds_rejection: '',
       tds_permeate: '',
       pump_pressure_before: '',
       pump_pressure_after: '',
@@ -178,6 +196,15 @@ export default function TechTracker() {
     }))
   }
 
+  function toggleInvItem(name) {
+    setCompForm(f => ({
+      ...f,
+      inv_items: f.inv_items.includes(name)
+        ? f.inv_items.filter(n => n !== name)
+        : [...f.inv_items, name]
+    }))
+  }
+
   async function submitCompletion() {
     const job = completeModal
     const now = new Date().toISOString()
@@ -186,6 +213,7 @@ export default function TechTracker() {
     // Build service report summary for notes
     const reportSummary = [
       compForm.services_done?.join(', ') ? `Services: ${compForm.services_done.join(', ')}` : null,
+      compForm.inv_items?.length ? `Items: ${compForm.inv_items.join(', ')}` : null,
       compForm.cash_collected ? `Cash: Rs.${compForm.cash_collected}` : null,
       compForm.tds_raw_water || compForm.tds_permeate ? `TDS: ${compForm.tds_raw_water || '?'}/${compForm.tds_permeate || '?'}` : null,
       compForm.problems_faced ? `Issues: ${compForm.problems_faced}` : null,
@@ -539,8 +567,8 @@ export default function TechTracker() {
 
             <div>
               <div className="label mb-2">TDS Readings (ppm)</div>
-              <div className="grid grid-cols-3 gap-3">
-                {[['tds_raw_water','Raw Water (in)'],['tds_rejection','Rejection'],['tds_permeate','Permeate (out)']].map(([k,l])=>(
+              <div className="grid grid-cols-2 gap-3">
+                {[['tds_raw_water','Raw Water (in)'],['tds_permeate','Permeate (out)']].map(([k,l])=>(
                   <div key={k}>
                     <label className="label text-xs">{l}</label>
                     <input type="number" className="input" value={compForm[k]}
@@ -548,6 +576,60 @@ export default function TechTracker() {
                   </div>
                 ))}
               </div>
+            </div>
+
+            {/* Items used — in place of the old Rejection field. Pulled live from inventory (all except cabinets); does NOT reduce stock */}
+            <div>
+              <div className="label mb-2">Items used <span className="text-gray-400 font-normal">(from inventory — does not reduce stock)</span></div>
+              <div className="flex gap-2 mb-2">
+                <select className="input text-xs w-40" value={invCategory} onChange={e=>setInvCategory(e.target.value)}>
+                  <option value="membrane">Membrane</option>
+                  <option value="all">All categories</option>
+                  {[...new Set(invItems.map(i=>i.category))].sort().map(cat => (
+                    <option key={cat} value={cat}>{cat}</option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  className="input flex-1 text-xs"
+                  placeholder="Search items…"
+                  value={invSearch}
+                  onChange={e=>setInvSearch(e.target.value)}
+                />
+              </div>
+              <div className="border border-gray-100 rounded-lg max-h-40 overflow-y-auto divide-y divide-gray-100">
+                {(() => {
+                  const list = invItems.filter(i =>
+                    (invCategory === 'all'
+                      ? true
+                      : invCategory === 'membrane'
+                        ? i.name.toLowerCase().includes('membrane')
+                        : i.category === invCategory) &&
+                    (!invSearch || i.name.toLowerCase().includes(invSearch.toLowerCase()))
+                  )
+                  if (list.length === 0) return <div className="px-3 py-3 text-xs text-gray-400 text-center">No matching inventory items</div>
+                  return list.map(it => {
+                    const selected = compForm.inv_items.includes(it.name)
+                    return (
+                      <button
+                        type="button"
+                        key={it.name}
+                        onClick={()=>toggleInvItem(it.name)}
+                        className={`w-full text-left px-3 py-2 flex items-center justify-between gap-2 text-xs transition-colors ${selected?'bg-green-50 text-green-800':'hover:bg-gray-50'}`}
+                      >
+                        <span className="flex items-center gap-2 min-w-0">
+                          {selected ? <span className="text-green-600">✓</span> : <span className="text-gray-300">＋</span>}
+                          <span className="font-medium truncate">{it.name}</span>
+                        </span>
+                        <span className="text-gray-400 whitespace-nowrap">{it.category}</span>
+                      </button>
+                    )
+                  })
+                })()}
+              </div>
+              {compForm.inv_items.length > 0 && (
+                <p className="text-xs text-gray-600 mt-1">Selected: <span className="font-medium">{compForm.inv_items.join(', ')}</span></p>
+              )}
             </div>
 
             <div>
