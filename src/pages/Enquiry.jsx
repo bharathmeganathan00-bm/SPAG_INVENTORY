@@ -28,9 +28,11 @@ const STATUS_LABELS = {
 
 const INQUIRY_TYPES = {
   new_installation: 'New Installation',
+  spare: 'Spare',
+  service_call: 'Service Call',
+  // kept for older records
   service: 'Service',
   new_connection: 'New Connection',
-  service_call: 'Service Call'
 }
 
 // Stock categories that count as a "Spare" in the enquiry picker
@@ -41,7 +43,7 @@ const SOURCE_OPTIONS = [
   { value: 'reference', label: 'Reference' },
   { value: 'online',    label: 'Online' },
   { value: 'banner',    label: 'Banner' },
-  { value: 'offline',   label: 'Offline' },
+  { value: 'walk_in',   label: 'Walk in' },
 ]
 const SOURCE_LABELS = Object.fromEntries(SOURCE_OPTIONS.map(s => [s.value, s.label]))
 
@@ -70,7 +72,7 @@ const BLANK_FORM = {
   items: [],                // [{ stock_id, name, category, qty, price }]
   spare_amount: '',         // total amount to quote / charge
   inquiry_type: 'new_installation',
-  source: 'offline',
+  source: 'walk_in',
   status: 'pending',
   stock_deducted: false,    // whether stock was already reduced for this enquiry
 }
@@ -292,7 +294,7 @@ export default function Enquiry() {
 
     const buying = form.wants_to_buy
     const items = buying ? form.items : []
-    const kinds = [...new Set(items.map(i => i.category === 'Cabinet' ? 'Cabinet' : 'Spare'))]
+    const kinds = [...new Set(items.map(i => i.category === 'Cabinet' ? 'Model' : 'Spare'))]
 
     // Stock is reserved as soon as items are on an active (non-rejected) enquiry.
     const shouldDeduct = buying && items.length > 0 && form.status !== 'rejected'
@@ -683,8 +685,7 @@ export default function Enquiry() {
             >
               <option value="all">All Types</option>
               <option value="new_installation">New Installation</option>
-              <option value="service">Service</option>
-              <option value="new_connection">New Connection</option>
+              <option value="spare">Spare</option>
               <option value="service_call">Service Call</option>
             </select>
           </div>
@@ -852,14 +853,14 @@ export default function Enquiry() {
                         : 'bg-white border-gray-200 text-gray-600 hover:bg-gray-50'
                     }`}
                   >
-                    🗄️ Cabinet
+                    🗄️ Model
                   </button>
                 </div>
               </div>
 
               {/* Inventory picker with search */}
               <div>
-                <label className="label mb-1">Select {form.category === 'cabinet' ? 'Cabinet' : 'Spare'} from Inventory</label>
+                <label className="label mb-1">Select {form.category === 'cabinet' ? 'Model' : 'Spare'} from Inventory</label>
                 <input
                   type="text"
                   placeholder="Search inventory..."
@@ -956,8 +957,7 @@ export default function Enquiry() {
               onChange={(e) => setForm({ ...form, inquiry_type: e.target.value })}
             >
               <option value="new_installation">New Installation</option>
-              <option value="new_connection">New Connection</option>
-              <option value="service">Service</option>
+              <option value="spare">Spare</option>
               <option value="service_call">Service Call</option>
             </select>
           </div>
