@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useRef } from 'react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
 import { useBusiness } from '../context/BusinessContext'
@@ -797,6 +797,25 @@ export default function Customers() {
     offline: filtered.filter(c=>c.source==='offline').length,
   }
 
+  // Drag-to-scroll for the wide desktop table (so you can scroll columns with the mouse)
+  const tableScrollRef = useRef(null)
+  const dragRef = useRef({ down:false, startX:0, startLeft:0, moved:false })
+  const onTableDragStart = (e) => {
+    if (e.target.closest('button, a, input, select, textarea')) return // keep clicks/inputs working
+    const el = tableScrollRef.current
+    if (!el) return
+    dragRef.current = { down:true, startX:e.pageX, startLeft:el.scrollLeft, moved:false }
+  }
+  const onTableDragMove = (e) => {
+    const st = dragRef.current
+    if (!st.down || !tableScrollRef.current) return
+    const dx = e.pageX - st.startX
+    if (Math.abs(dx) > 3) st.moved = true
+    tableScrollRef.current.scrollLeft = st.startLeft - dx
+    if (st.moved) e.preventDefault() // prevent text selection while dragging
+  }
+  const onTableDragEnd = () => { dragRef.current.down = false }
+
   return (
     <div>
       <div className="flex items-center justify-between mb-4">
@@ -953,7 +972,15 @@ export default function Customers() {
       </div>
 
       {/* Desktop Table View */}
-      <div className="hidden md:block bg-white border border-gray-100 rounded-xl overflow-hidden overflow-x-auto">
+      <p className="hidden md:block text-xs text-gray-400 mb-1">Tip: drag the table left/right (or Shift + scroll) to see more columns</p>
+      <div
+        ref={tableScrollRef}
+        onMouseDown={onTableDragStart}
+        onMouseMove={onTableDragMove}
+        onMouseUp={onTableDragEnd}
+        onMouseLeave={onTableDragEnd}
+        className="hidden md:block bg-white border border-gray-100 rounded-xl overflow-auto max-h-[72vh] cursor-grab active:cursor-grabbing [&_thead_th]:sticky [&_thead_th]:top-0 [&_thead_th]:z-10 [&_thead_th]:bg-gray-50"
+      >
         <table className="w-full text-xs min-w-max">
           <thead><tr>
             <th className="th">Customer ID</th><th className="th">Name</th><th className="th">Since</th><th className="th">Mobile</th><th className="th">Area</th><th className="th">Address</th><th className="th">Type</th><th className="th">Purchased Products</th><th className="th">Source</th>
