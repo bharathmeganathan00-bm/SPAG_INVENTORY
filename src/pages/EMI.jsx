@@ -201,11 +201,14 @@ export default function EMI() {
     const dues = { totalAmount, initialAmount, received, duePerInstallment }
     for (let i = 0; i < 3; i++) {
       const amt = inst[i]
-      if (amt > 0 && paidToward >= amt) {
-        paidDues.push(i + 1)
-        paidToward -= amt
+      if (amt <= 0) { paidDues.push(i + 1); continue } // nothing owed on this installment
+      const paidForThis = Math.min(paidToward, amt)    // allocate received toward this due
+      paidToward -= paidForThis
+      const remaining = amt - paidForThis
+      if (remaining <= 0) {
+        paidDues.push(i + 1)             // fully paid
       } else {
-        dues[`due${i + 1}`] = amt // still owed
+        dues[`due${i + 1}`] = remaining  // remaining still owed (may be a partial amount)
       }
     }
     dues.paidDues = paidDues
