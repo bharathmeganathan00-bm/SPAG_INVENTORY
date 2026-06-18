@@ -165,11 +165,12 @@ export default function Customers() {
   }
 
   async function openProfile(cid) {
-    const [cr, sr, pr, modelsResp] = await Promise.all([
+    const [cr, sr, pr, modelsResp, payResp] = await Promise.all([
       supabase.from('customers').select('*').eq('id',cid).single(),
       supabase.from('service_calls').select('*, app_users(name)').eq('customer_id',cid).order('call_datetime',{ascending:false}),
       supabase.from('purifiers').select('*').eq('customer_id',cid),
-      supabase.from('stock').select('*')
+      supabase.from('stock').select('*'),
+      supabase.from('update_log').select('*').eq('category','payment').order('logged_at',{ascending:false})
     ])
     const purifs = pr.data || []
     const allModels = modelsResp.data || []
@@ -182,7 +183,27 @@ export default function Customers() {
       }
       p.model_name = spare ? spare.name : (p.model || 'Unknown')
     })
-    setProfile({ cust: cr.data, svcs: sr.data||[], purifs })
+    // Parse this customer's payments out of the payment log (matched by name or mobile)
+    const cust = cr.data
+    const payRe = /(?:Due (\d+)|Payment) collected \((₹[\d,]+)\) from (.+?)(?: :: ([^\[]*))?(?: \[([^\]]+)\])?$/
+    const payments = (payResp.data || [])
+      .map(log => {
+        const m = (log.description || '').match(payRe)
+        if (!m) return null
+        return {
+          id: log.id,
+          paid_at: log.logged_at,
+          due_number: m[1] ? parseInt(m[1]) : null,
+          amount: Number((m[2] || '').replace(/[₹,]/g, '')) || 0,
+          name: m[3].trim(),
+          mobile: m[4] ? m[4].trim() : '',
+          mode: m[5] ? m[5].trim() : 'CASH',
+          collected_by_name: log.by_name,
+        }
+      })
+      .filter(Boolean)
+      .filter(p => (cust?.mobile && p.mobile === cust.mobile) || (cust?.name && p.name === cust.name))
+    setProfile({ cust, svcs: sr.data||[], purifs, payments })
   }
 
   async function addCustomer() {
@@ -468,7 +489,7 @@ export default function Customers() {
       await supabase.from('update_log').insert({
         by_user_id: user.id, by_name: user.name, by_role: user.role,
         category: 'payment',
-        description: `Payment collected (${fmtM(paidNow)}) from ${profile?.cust?.name || 'Unknown'} [${payModal.payment_mode || 'CASH'}]`,
+        description: `Payment collected (${fmtM(paidNow)}) from ${payModal.cust_name || profile?.cust?.name || 'Unknown'} :: ${payModal.cust_mobile || profile?.cust?.mobile || ''} [${payModal.payment_mode || 'CASH'}]`,
         logged_at: new Date().toISOString()
       })
     }
@@ -478,7 +499,7 @@ export default function Customers() {
     load()
   }
 
-  async function markFullyPaid(svcId, totalAmount, custId, receivedBefore = 0) {
+  async function markFullyPaid(svcId, totalAmount, custId, receivedBefore = 0, custName = '', custMobile = '') {
     await supabase.from('service_calls').update({
       received_amount: totalAmount, pending_amount: 0, status:'complete',
       completed_at: new Date().toISOString(), completed_by_name: user.name,
@@ -500,7 +521,7 @@ export default function Customers() {
       await supabase.from('update_log').insert({
         by_user_id: user.id, by_name: user.name, by_role: user.role,
         category: 'payment',
-        description: `Payment collected (${fmtM(cleared)}) from ${profile?.cust?.name || 'Unknown'} [CASH]`,
+        description: `Payment collected (${fmtM(cleared)}) from ${custName || profile?.cust?.name || 'Unknown'} :: ${custMobile || profile?.cust?.mobile || ''} [CASH]`,
         logged_at: new Date().toISOString()
       })
     }
@@ -1681,108 +1702,7 @@ export default function Customers() {
             )}
           </div>
 
-          {profile.purifs.length>0&&(
-            <>
-              <div className="flex items-center justify-between mb-2">
-                <div className="section-title mb-0">Purifiers ({profile.purifs.length})</div>
-                {canEdit && <button className="btn btn-sm text-xs" onClick={()=>setPurifierModal({purifier_model_id:'',model:'',serial_no:'',installed_date:new Date().toISOString().split('T')[0],interval_days:90,total_services:4,status:'active',image_url:''})}>+ Add purifier</button>}
-              </div>
-              {profile.purifs.map(p=>{
-                const nd=new Date(p.last_service_date);nd.setDate(nd.getDate()+p.interval_days)
-                const left=p.total_services-p.done_count
-                return(
-                  <div key={p.id} className="bg-gray-50 rounded-lg p-3 mb-2 cursor-pointer hover:bg-gray-100 transition"
-                    onClick={canEdit?()=>setPurifierModal({id:p.id,purifier_model_id:p.model,model:p.model_name,serial_no:p.serial_no,installed_date:p.installed_date,interval_days:p.interval_days,total_services:p.total_services,status:p.status,image_url:p.image_url}):undefined}>
-                    <div className="text-xs font-medium">{p.model_name} <span className="text-gray-400 font-normal">#{p.serial_no}</span></div>
-                    {p.image_url&&<img src={p.image_url} alt={p.model_name} className="w-full h-24 object-cover rounded mb-2"/>}
-                    <div className="text-xs text-gray-500 mb-1">Installed: {p.installed_date} · Next due: {fmtD(nd)}</div>
-                    <div className="text-xs mb-2">{p.done_count} done · <span className="text-blue-600 font-medium">{left} left</span></div>
-                    <div className="flex gap-1 mb-3">
-                      {Array.from({length:p.total_services}).map((_,i)=>(
-                        <div key={i} className={`w-2.5 h-2.5 rounded-full ${i<p.done_count?'bg-green-600':'bg-blue-100 border border-blue-300'}`}></div>
-                      ))}
-                    </div>
-                    {canEdit && (
-                      <div className="flex flex-wrap gap-1.5">
-                        {Array.from({length:p.total_services}).map((_,i)=>{
-                          const dueNum = i + 1
-                          const isCompleted = i < p.done_count
-                          return(
-                            isCompleted ? (
-                              <div 
-                                key={i}
-                                className="text-xs bg-green-100 text-green-700 border border-green-300 rounded px-2.5 py-1 font-medium"
-                              >
-                                Due {dueNum} ✓ Completed
-                              </div>
-                            ) : (
-                              <button 
-                                key={i}
-                                onClick={(e)=>{
-                                  e.stopPropagation()
-                                  markDueComplete(p.id, dueNum)
-                                }}
-                                className="text-xs bg-green-50 text-green-700 border border-green-200 rounded px-2.5 py-1 hover:bg-green-100 font-medium"
-                              >
-                                ✓ Due {dueNum}
-                              </button>
-                            )
-                          )
-                        })}
-                      </div>
-                    )}
-                  </div>
-                )
-              })}
-            </>
-          )}
-          {profile.purifs.length===0&&canEdit&&(
-            <div className="flex items-center justify-between mb-4 bg-blue-50 border border-blue-200 rounded-lg p-3">
-              <span className="text-xs text-blue-700">No purifiers added yet</span>
-              <button className="btn btn-sm text-xs" onClick={()=>setPurifierModal({purifier_model_id:'',model:'',serial_no:'',installed_date:new Date().toISOString().split('T')[0],interval_days:90,total_services:4,status:'active',image_url:''})}>+ Add purifier</button>
-            </div>
-          )}
-
-          {/* Components Used Section */}
-          {profile.purifs.length > 0 && (
-            <div className="mb-4">
-              <div className="section-title mb-3">🔧 Components Used by This Customer</div>
-              <div className="space-y-2">
-                {profile.purifs.map(p => {
-                  const componentData = spareItems.find(s => s.id === p.model)
-                  return (
-                    <div key={p.id} className="bg-gradient-to-r from-orange-50 to-amber-50 rounded-lg p-3 border border-orange-200">
-                      <div className="flex justify-between items-start mb-2">
-                        <div>
-                          <div className="font-semibold text-sm text-gray-800">{p.model_name}</div>
-                          <div className="text-xs text-gray-600 space-y-1 mt-1">
-                            <div><span className="font-medium">Serial:</span> {p.serial_no}</div>
-                            <div><span className="font-medium">Installed:</span> {p.installed_date}</div>
-                            <div><span className="font-medium">Status:</span> <span className={`badge ${p.status === 'active' ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-700'} text-xs`}>{p.status}</span></div>
-                          </div>
-                        </div>
-                        <div className="text-right bg-white rounded p-2 border border-orange-100">
-                          <div className="text-lg font-bold text-orange-600">₹{componentData?.selling_price || 'N/A'}</div>
-                          <div className="text-xs text-gray-500 font-medium">Selling Price</div>
-                        </div>
-                      </div>
-                      {componentData && (
-                        <div className="bg-white rounded p-2 border-l-4 border-orange-400 text-xs text-gray-700 space-y-1.5">
-                          <div className="grid grid-cols-2 gap-2">
-                            <div><span className="font-semibold text-gray-800">Category:</span> <span className="text-orange-700">{componentData.category}</span></div>
-                            <div><span className="font-semibold text-gray-800">Stock:</span> <span className={componentData.qty > 0 ? 'text-green-600 font-medium' : 'text-red-600 font-medium'}>{componentData.qty} units</span></div>
-                            {componentData.cost_price && <div><span className="font-semibold text-gray-800">Cost:</span> ₹{componentData.cost_price}</div>}
-                            {componentData.margin && <div><span className="font-semibold text-gray-800">Margin:</span> {componentData.margin}%</div>}
-                          </div>
-                          {componentData.description && <div className="pt-1.5 border-t border-gray-200"><span className="font-semibold text-gray-800">Details:</span> {componentData.description}</div>}
-                        </div>
-                      )}
-                    </div>
-                  )
-                })}
-              </div>
-            </div>
-          )}
+          {/* Purifiers & "Components Used" sections removed — payments shown in Payment History above */}
 
           {/* Last Service Summary */}
           {profile.cust?.last_service_date && (
@@ -1816,6 +1736,26 @@ export default function Customers() {
               })()}
             </div>
           )}
+
+          {/* Payment History (EMI) */}
+          <div className="section-title">Payment History ({(profile.payments||[]).length})</div>
+          <div className="mb-4">
+            {(profile.payments||[]).length === 0 ? (
+              <p className="text-xs text-gray-400">No payments recorded yet</p>
+            ) : (
+              <div className="space-y-1.5">
+                {(profile.payments||[]).map(p => (
+                  <div key={p.id} className="flex items-center justify-between gap-2 bg-green-50 border border-green-100 rounded px-3 py-2 text-xs">
+                    <div>
+                      <span className="font-semibold text-green-700">{fmtM(p.amount)}</span>
+                      <span className="text-gray-500"> · {p.mode || 'CASH'}{p.due_number ? ` · Due ${p.due_number}` : ''}</span>
+                    </div>
+                    <div className="text-gray-400 text-right">{fmt12(p.paid_at)}{p.collected_by_name ? ` · ${p.collected_by_name}` : ''}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
 
           <div className="section-title">Service timeline ({profile.svcs.length})</div>
           <div className="pl-4 border-l-2 border-blue-100 space-y-3">
@@ -1866,11 +1806,11 @@ export default function Customers() {
                       {isPending&&(
                         <>
                           <button className="text-xs bg-green-50 text-green-700 border border-green-200 rounded px-2 py-0.5 hover:bg-green-100"
-                            onClick={()=>markFullyPaid(s.id,Number(s.total_amount),profile.cust.id,Number(s.received_amount))}>
+                            onClick={()=>markFullyPaid(s.id,Number(s.total_amount),profile.cust.id,Number(s.received_amount),profile.cust?.name,profile.cust?.mobile)}>
                             Mark fully paid
                           </button>
                           <button className="text-xs bg-blue-50 text-blue-700 border border-blue-200 rounded px-2 py-0.5 hover:bg-blue-100"
-                            onClick={()=>setPayModal({id:s.id,total_amount:Number(s.total_amount),received_amount:Number(s.received_amount),_prevReceived:Number(s.received_amount),pending_amount:Number(s.pending_amount),payment_mode:s.payment_mode||'CASH',admin_note:s.admin_note||'',call_datetime:s.call_datetime})}>
+                            onClick={()=>setPayModal({id:s.id,total_amount:Number(s.total_amount),received_amount:Number(s.received_amount),_prevReceived:Number(s.received_amount),pending_amount:Number(s.pending_amount),payment_mode:s.payment_mode||'CASH',admin_note:s.admin_note||'',call_datetime:s.call_datetime,cust_name:profile.cust?.name||'',cust_mobile:profile.cust?.mobile||''})}>
                             Edit payment
                           </button>
                         </>
