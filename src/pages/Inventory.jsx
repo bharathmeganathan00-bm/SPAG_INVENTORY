@@ -290,8 +290,8 @@ export default function Inventory() {
                 <th className="th">Category</th>
                 <th className="th">Qty</th>
                 <th className="th">Min qty</th>
-                {/* LP PP SP: for manager and admin */}
-                {canEdit && <><th className="th text-orange-600">LP ₹</th><th className="th text-green-700">PP ₹</th><th className="th text-blue-700">SP ₹</th></>}
+                {/* PP SP: for manager and admin */}
+                {canEdit && <><th className="th text-green-700">PP ₹</th><th className="th text-blue-700">SP ₹</th></>}
                 <th className="th">Status</th>
                 <th className="th">Notes</th>
                 <th className="th">Last updated</th>
@@ -319,12 +319,9 @@ export default function Inventory() {
                     <td className="td text-center">
                       <EditableCell item={s} field="min_qty" type="number" canEdit={canEdit}/>
                     </td>
-                    {/* LP PP SP — manager and admin */}
+                    {/* PP SP — manager and admin */}
                     {canEdit && (
                       <>
-                        <td className="td text-orange-700 font-medium">
-                          <EditableCell item={s} field="landing_price" type="number" canEdit={true}/>
-                        </td>
                         <td className="td text-green-700 font-medium">
                           <EditableCell item={s} field="purchase_price" type="number" canEdit={true}/>
                         </td>
@@ -402,8 +399,7 @@ export default function Inventory() {
 
                 {/* Prices - Manager and Admin */}
                 {canEdit && (
-                  <div className="grid grid-cols-3 gap-2 mb-3 pb-3 border-b border-gray-200 text-center">
-                    <div><p className="text-xs text-gray-500">LP ₹</p><p className="font-semibold text-orange-600 text-sm">{fmtM(s.landing_price)}</p></div>
+                  <div className="grid grid-cols-2 gap-2 mb-3 pb-3 border-b border-gray-200 text-center">
                     <div><p className="text-xs text-gray-500">PP ₹</p><p className="font-semibold text-green-600 text-sm">{fmtM(s.purchase_price)}</p></div>
                     <div><p className="text-xs text-gray-500">SP ₹</p><p className="font-semibold text-blue-600 text-sm">{fmtM(s.selling_price)}</p></div>
                   </div>
@@ -446,7 +442,6 @@ export default function Inventory() {
             )}
             <div><label className="label">Initial qty</label><input type="number" className="input" value={form.qty} onChange={e=>setForm(f=>({...f,qty:e.target.value}))}/></div>
             <div><label className="label">Min qty</label><input type="number" className="input" value={form.min_qty} onChange={e=>setForm(f=>({...f,min_qty:e.target.value}))}/></div>
-            <div><label className="label">LP ₹ (landing price)</label><input type="number" className="input" value={form.landing_price} onChange={e=>setForm(f=>({...f,landing_price:e.target.value}))}/></div>
             <div><label className="label">PP ₹ (purchase price)</label><input type="number" className="input" value={form.purchase_price} onChange={e=>setForm(f=>({...f,purchase_price:e.target.value}))}/></div>
             <div><label className="label">SP ₹ (selling price)</label><input type="number" className="input" value={form.selling_price} onChange={e=>setForm(f=>({...f,selling_price:e.target.value}))}/></div>
             <div className="col-span-2"><label className="label">Notes</label><input className="input" value={form.notes} onChange={e=>setForm(f=>({...f,notes:e.target.value}))}/></div>
@@ -518,7 +513,6 @@ export default function Inventory() {
             </div>
             <div><label className="label">Qty</label><input type="number" className="input" value={editForm.qty} onChange={e=>setEditForm(f=>({...f,qty:e.target.value}))}/></div>
             <div><label className="label">Min qty</label><input type="number" className="input" value={editForm.min_qty} onChange={e=>setEditForm(f=>({...f,min_qty:e.target.value}))}/></div>
-            <div><label className="label">LP ₹ (landing price)</label><input type="number" className="input" value={editForm.landing_price} onChange={e=>setEditForm(f=>({...f,landing_price:e.target.value}))}/></div>
             <div><label className="label">PP ₹ (purchase price)</label><input type="number" className="input" value={editForm.purchase_price} onChange={e=>setEditForm(f=>({...f,purchase_price:e.target.value}))}/></div>
             <div><label className="label">SP ₹ (selling price)</label><input type="number" className="input" value={editForm.selling_price} onChange={e=>setEditForm(f=>({...f,selling_price:e.target.value}))}/></div>
             <div className="sm:col-span-2"><label className="label">Notes</label><input className="input" value={editForm.notes||''} onChange={e=>setEditForm(f=>({...f,notes:e.target.value}))}/></div>

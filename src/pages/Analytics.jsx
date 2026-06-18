@@ -56,13 +56,13 @@ export default function Analytics() {
         .gte('call_datetime', windowStart).lte('call_datetime', monthEnd)
         .order('call_datetime',{ascending:false}),
       supabase.from('customers').select('id,business_type'),
-      supabase.from('stock').select('id,name,purchase_price,landing_price').eq('business', business),
+      supabase.from('stock').select('id,name,purchase_price').eq('business', business),
     ])
 
-    // Cost basis per stock item = the higher of purchase price (PP) and landing price (LP)
+    // Cost basis per stock item = purchase price (PP)
     const pm = {}
     ;(stockRes.data||[]).forEach(s => {
-      const c = Math.max(Number(s.purchase_price)||0, Number(s.landing_price)||0)
+      const c = Number(s.purchase_price)||0
       pm[s.id] = c
       if (s.name) pm[s.name.toLowerCase()] = c
     })
@@ -92,7 +92,7 @@ export default function Analytics() {
     await logAction(user, 'settings', `${business.toUpperCase()} monthly target updated to ${fmtM(Number(val))}`)
   }
 
-  // Expense per unit = the higher of purchase price (PP) and landing price (LP)
+  // Expense per unit = purchase price (PP)
   const cost = (m) => priceMap[m.stock_id] ?? priceMap[(m.stock_name||'').toLowerCase()] ?? 0
   const inMonth = (d) => { const x = new Date(d); return x >= startOfMonth(monthDate) && x <= endOfMonth(monthDate) }
 
@@ -154,7 +154,7 @@ export default function Analytics() {
   const catData   = catLabels.map(k=>catMap[k])
   const catColors = ['#185FA5','#059669','#854F0B','#534AB7','#993C1D','#3B6D11','#BA7517','#888780','#0C447C','#712B13']
 
-  // Stock movement table (current month, expense = max(PP, LP))
+  // Stock movement table (current month, expense = PP)
   const stockMap = {}
   movMonth.forEach(m => {
     if (!stockMap[m.stock_name]) stockMap[m.stock_name] = { name:m.stock_name, received:0, used:0, revenue:0, expense:0 }
@@ -288,7 +288,7 @@ export default function Analytics() {
           <table className="w-full text-xs">
             <thead><tr>
               <th className="th">Item</th><th className="th">+Received</th><th className="th">-Used/Sold</th>
-              <th className="th">Revenue ₹</th><th className="th">Cost (max PP/LP) ₹</th><th className="th">Profit ₹</th>
+              <th className="th">Revenue ₹</th><th className="th">Cost (PP) ₹</th><th className="th">Profit ₹</th>
             </tr></thead>
             <tbody>
               {moveRows.map((r,i)=>(
