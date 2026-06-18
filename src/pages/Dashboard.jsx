@@ -44,7 +44,7 @@ export default function Dashboard() {
     const customerIds = [...new Set(serviceCalls.map(sc => sc.customer_id))]
     const { data: customers } = await supabase
       .from('customers')
-      .select('id, name, mobile, area')
+      .select('id, name, mobile, area, business_type')
       .in('id', customerIds)
 
     const customerMap = {}
@@ -73,7 +73,7 @@ export default function Dashboard() {
 
     // Build final list with customer details - filter out customers without valid data
     const pendingList = Object.entries(customerPendingMap)
-      .filter(([custId, data]) => customerMap[custId] && customerMap[custId].name) // Only include valid customers
+      .filter(([custId, data]) => customerMap[custId] && customerMap[custId].name && customerMap[custId].business_type === 'b2c') // EMI is B2C only — keep the dashboard in sync
       .map(([custId, data]) => ({
         ...customerMap[custId],
         id: custId,

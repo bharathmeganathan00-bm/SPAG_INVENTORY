@@ -366,7 +366,11 @@ export default function Customers() {
     try {
       // Only include valid customer table columns - exclude computed/related fields
       const { id, purifier_model_name, purifiers, service_calls, cabinet_names, pending_amount, total_amount, initial_amount, mention, ...updates } = editModal
-      
+
+      // Keep the stored amounts in sync — the EMI page reads customers.initial_amount / total_amount
+      if (total_amount !== undefined && total_amount !== '' && total_amount !== null) updates.total_amount = Number(total_amount) || 0
+      if (initial_amount !== undefined && initial_amount !== '' && initial_amount !== null) updates.initial_amount = Number(initial_amount) || 0
+
       const { error: updateError } = await supabase.from('customers').update(updates).eq('id', id)
       
       if (updateError) {
@@ -457,18 +461,29 @@ export default function Customers() {
       description: `Payment edited for customer: ${profile?.cust?.name || 'Unknown'} - Total Amount: ₹${payModal.total_amount}, Received: ₹${rcvd}, Remaining: ₹${pending} (Payment Mode: ${payModal.payment_mode})`,
       logged_at: new Date().toISOString()
     })
-    
+
+    // EMI history entry for the amount collected in this edit
+    const paidNow = rcvd - (Number(payModal._prevReceived) || 0)
+    if (paidNow > 0) {
+      await supabase.from('update_log').insert({
+        by_user_id: user.id, by_name: user.name, by_role: user.role,
+        category: 'payment',
+        description: `Payment collected (${fmtM(paidNow)}) from ${profile?.cust?.name || 'Unknown'} [${payModal.payment_mode || 'CASH'}]`,
+        logged_at: new Date().toISOString()
+      })
+    }
+
     setPayModal(null)
     if (profile) await openProfile(profile.cust.id)
     load()
   }
 
-  async function markFullyPaid(svcId, totalAmount, custId) {
+  async function markFullyPaid(svcId, totalAmount, custId, receivedBefore = 0) {
     await supabase.from('service_calls').update({
       received_amount: totalAmount, pending_amount: 0, status:'complete',
       completed_at: new Date().toISOString(), completed_by_name: user.name,
     }).eq('id', svcId)
-    
+
     await supabase.from('update_log').insert({
       by_user_id: user.id,
       by_name: user.name,
@@ -478,7 +493,18 @@ export default function Customers() {
       description: `Marked fully paid: ₹${totalAmount} - Customer: ${profile?.cust?.name || 'Unknown'} - Payment Status: COMPLETED`,
       logged_at: new Date().toISOString()
     })
-    
+
+    // EMI history entry for the amount cleared
+    const cleared = (Number(totalAmount) || 0) - (Number(receivedBefore) || 0)
+    if (cleared > 0) {
+      await supabase.from('update_log').insert({
+        by_user_id: user.id, by_name: user.name, by_role: user.role,
+        category: 'payment',
+        description: `Payment collected (${fmtM(cleared)}) from ${profile?.cust?.name || 'Unknown'} [CASH]`,
+        logged_at: new Date().toISOString()
+      })
+    }
+
     if (custId) await openProfile(custId)
     load()
   }
@@ -985,7 +1011,7 @@ export default function Customers() {
           <thead><tr>
             <th className="th">Customer ID</th><th className="th">Name</th><th className="th">Since</th><th className="th">Mobile</th><th className="th">Area</th><th className="th">Address</th><th className="th">Type</th><th className="th">Purchased Products</th><th className="th">Source</th>
             <th className="th">Last service</th><th className="th">Follow-up</th>
-            <th className="th">Pending ₹</th><th className="th">Status</th><th className="th"></th>
+            <th className="th">Pending ₹</th><th className="th">Payment</th><th className="th">Status</th><th className="th"></th>
           </tr></thead>
           <tbody>
             {filtered.map(c=>{
@@ -1051,6 +1077,15 @@ export default function Customers() {
                   </td>
                   <td className="td">
                     {pend>0?<span className="font-medium text-red-500">{fmtM(pend)}</span>:<span className="badge badge-ok">Clear</span>}
+                  </td>
+                  <td className="td">
+                    {(() => {
+                      const total = (c.service_calls||[]).reduce((a,b)=>a+Number(b.total_amount||0),0)
+                      if (total <= 0) return <span className="text-gray-300">—</span>
+                      return pend>0
+                        ? <span className="badge bg-amber-100 text-amber-700 border border-amber-200">EMI</span>
+                        : <span className="badge bg-green-100 text-green-700 border border-green-200">Fully Paid</span>
+                    })()}
                   </td>
                   <td className="td">
                     <div>
@@ -1804,7 +1839,7 @@ export default function Customers() {
                       <div className="space-y-1">
                         {s.spares_replaced.split(',').map((item, idx) => {
                           const itemName = item.trim().replace(/\(x\d+\)$/, '').trim();
-                          const matchedComponent = allLocationsStock.find(c => c.name.toLowerCase() === itemName.toLowerCase());
+                          const matchedComponent = allLocationsStock.find(c => c.name && c.name.toLowerCase() === itemName.toLowerCase());
                           return (
                             <div key={idx} className="flex justify-between items-start bg-white rounded p-1.5 border border-orange-100">
                               <div>
@@ -1831,11 +1866,11 @@ export default function Customers() {
                       {isPending&&(
                         <>
                           <button className="text-xs bg-green-50 text-green-700 border border-green-200 rounded px-2 py-0.5 hover:bg-green-100"
-                            onClick={()=>markFullyPaid(s.id,Number(s.total_amount),profile.cust.id)}>
+                            onClick={()=>markFullyPaid(s.id,Number(s.total_amount),profile.cust.id,Number(s.received_amount))}>
                             Mark fully paid
                           </button>
                           <button className="text-xs bg-blue-50 text-blue-700 border border-blue-200 rounded px-2 py-0.5 hover:bg-blue-100"
-                            onClick={()=>setPayModal({id:s.id,total_amount:Number(s.total_amount),received_amount:Number(s.received_amount),pending_amount:Number(s.pending_amount),payment_mode:s.payment_mode||'CASH',admin_note:s.admin_note||'',call_datetime:s.call_datetime})}>
+                            onClick={()=>setPayModal({id:s.id,total_amount:Number(s.total_amount),received_amount:Number(s.received_amount),_prevReceived:Number(s.received_amount),pending_amount:Number(s.pending_amount),payment_mode:s.payment_mode||'CASH',admin_note:s.admin_note||'',call_datetime:s.call_datetime})}>
                             Edit payment
                           </button>
                         </>

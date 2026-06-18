@@ -74,8 +74,8 @@ export default function Updates() {
 
   // Group by date
   const byDate = {}
-  logs.forEach(l => { const d=l.logged_at.split('T')[0]; if(!byDate[d])byDate[d]=[]; byDate[d].push({...l, source:'log'}) })
-  stockMovements.forEach(m => { const d=m.created_at.split('T')[0]; if(!byDate[d])byDate[d]=[]; byDate[d].push({...m, source:'movement'}) })
+  logs.forEach(l => { const d=(l.logged_at||'').split('T')[0]; if(!d)return; if(!byDate[d])byDate[d]=[]; byDate[d].push({...l, source:'log'}) })
+  stockMovements.forEach(m => { const d=(m.created_at||'').split('T')[0]; if(!d)return; if(!byDate[d])byDate[d]=[]; byDate[d].push({...m, source:'movement'}) })
   enquiries.forEach(e => { const d=e.created_at?.split('T')[0]; if(d&&!byDate[d])byDate[d]=[]; if(d)byDate[d].push({...e, source:'enquiry', description: `Enquiry from ${e.customer_name} (${e.customer_mobile})`, category:'enquiry'}) })
 
   const selLogs = selectedDate ? (byDate[selectedDate]||[]) : (selectedCat ? logs.filter(l=>l.category===selectedCat).concat(selectedCat==='enquiry' ? enquiries : []) : [])

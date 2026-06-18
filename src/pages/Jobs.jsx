@@ -56,8 +56,8 @@ export default function Jobs() {
 
   const filteredCustomers = customers.filter(c =>
     !customerSearch ||
-    c.mobile.toLowerCase().includes(customerSearch.toLowerCase()) ||
-    c.name.toLowerCase().includes(customerSearch.toLowerCase()) ||
+    (c.mobile && c.mobile.toLowerCase().includes(customerSearch.toLowerCase())) ||
+    (c.name && c.name.toLowerCase().includes(customerSearch.toLowerCase())) ||
     (c.area && c.area.toLowerCase().includes(customerSearch.toLowerCase()))
   )
 

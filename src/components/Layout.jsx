@@ -26,7 +26,6 @@ const NAV = [
   { to:'/jobreports',  label:'Job Reports',  icon:'📊', roles:['admin','manager'] },
   { to:'/servicecalls',label:'Service Calls',icon:'☎', roles:['admin','manager'] },
   { to:'/attendance-tracker',label:'📊 Attendance',icon:'📈', roles:['admin','manager'] },
-  { to:'/attendance-dashboard',label:'📝 Mark Attendance', icon:'✓', roles:['admin','manager'] },
 ]
 
 export default function Layout() {

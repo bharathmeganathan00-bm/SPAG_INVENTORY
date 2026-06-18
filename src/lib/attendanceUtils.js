@@ -158,7 +158,7 @@ export const markAttendance = async (employeeName, employeeId) => {
  */
 export const getTodayAttendance = async () => {
   try {
-    const today = new Date().toISOString().split('T')[0];
+    const today = getTodayDate();
 
     const { data, error } = await supabase
       .from('attendance')
@@ -238,20 +238,14 @@ export const getEmployeeAttendance = async (employeeId) => {
  */
 export const formatTime = (timestamp) => {
   if (!timestamp) return '—';
-  
   try {
-    // Parse the timestamp
-    const date = new Date(timestamp);
-    
-    // Convert to IST (UTC+5:30)
-    const istDate = new Date(date.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }));
-    
-    // Format time in HH:MM:SS format
-    const hours = String(istDate.getHours()).padStart(2, '0');
-    const minutes = String(istDate.getMinutes()).padStart(2, '0');
-    const seconds = String(istDate.getSeconds()).padStart(2, '0');
-    
-    return `${hours}:${minutes}:${seconds}`;
+    // Always render in IST regardless of the device's timezone
+    return new Date(timestamp).toLocaleTimeString('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    });
   } catch (error) {
     console.error('Error formatting time:', error);
     return '—';

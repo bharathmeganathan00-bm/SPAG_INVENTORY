@@ -10,7 +10,7 @@ export default function EMI() {
   const [customers, setCustomers] = useState([])
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
-  const [sortBy, setSortBy] = useState('name')
+  const [sortBy, setSortBy] = useState('oldest')
   const [collectedModal, setCollectedModal] = useState(null)
   const [notesModal, setNotesModal] = useState(null)
   const [activeTab, setActiveTab] = useState('pending') // 'pending' or 'history'
@@ -152,7 +152,7 @@ export default function EMI() {
       // Fetch customer details for each payment log
       const customerIds = new Set()
       paymentLogs.forEach(log => {
-        const match = log.description.match(/from (.+?)$/)
+        const match = log.description.match(/from (.+?)(?: \[[^\]]+\])?$/)
         if (match) customerIds.add(match[1])
       })
       
@@ -167,13 +167,15 @@ export default function EMI() {
         })
         
         setHistoryData(paymentLogs.map(log => {
-          const match = log.description.match(/Due (\d+) collected \((₹[^)]+)\) from (.+?)$/)
+          // Matches "Due N collected (₹X) from Name" and "Payment collected (₹X) from Name"
+          const match = log.description.match(/(?:Due (\d+)|Payment) collected \((₹[^)]+)\) from (.+?)(?: \[([^\]]+)\])?$/)
           const customerName = match ? match[3] : 'Unknown'
           const customer = customerMap[customerName] || { name: customerName, mobile: '', business_type: 'b2c' }
           return {
             ...log,
-            due_number: match ? parseInt(match[1]) : 0,
+            due_number: match && match[1] ? parseInt(match[1]) : null,
             amount: match ? match[2] : '₹0',
+            mode: match && match[4] ? match[4] : '—',
             customer_name: customerName,
             customer_mobile: customer.mobile || ''
           }
@@ -286,7 +288,7 @@ export default function EMI() {
   async function markDueCollected() {
     if (!collectedModal) return
     
-    const { customerId, customerName, dueNumber, dueAmount } = collectedModal
+    const { customerId, customerName, dueNumber, dueAmount, mode } = collectedModal
     
     // Get the service call for this customer
     const { data: serviceCall } = await supabase
@@ -313,7 +315,7 @@ export default function EMI() {
     
     await supabase.from('update_log').insert({
       by_user_id: user.id, by_name: user.name, by_role: user.role,
-      category: 'payment', description: `Due ${dueNumber} collected (${fmtM(dueAmount)}) from ${customerName}`
+      category: 'payment', description: `Due ${dueNumber} collected (${fmtM(dueAmount)}) from ${customerName} [${mode || 'CASH'}]`
     })
     
     setCollectedModal(null)
@@ -323,10 +325,14 @@ export default function EMI() {
   // Filter and sort
   const filtered = customers
     .filter(c => 
-      c.name.toLowerCase().includes(search.toLowerCase()) || 
-      c.mobile.includes(search)
+      (c.name && c.name.toLowerCase().includes(search.toLowerCase())) ||
+      (c.mobile && c.mobile.includes(search))
     )
     .sort((a, b) => {
+      if (sortBy === 'oldest') {
+        const oldest = c => { const ds = (c.service_calls||[]).map(s=>new Date(s.call_datetime).getTime()).filter(Boolean); return ds.length ? Math.min(...ds) : Infinity }
+        return oldest(a) - oldest(b) // longest-pending (oldest) first
+      }
       if (sortBy === 'name') return a.name.localeCompare(b.name)
       if (sortBy === 'pending') {
         const aEmi = getEMIDues(a)
@@ -381,6 +387,7 @@ export default function EMI() {
             value={sortBy}
             onChange={e => setSortBy(e.target.value)}
           >
+            <option value="oldest">Longest Pending First</option>
             <option value="name">Sort by Name</option>
             <option value="pending">Sort by Pending Amount</option>
           </select>
@@ -638,13 +645,14 @@ export default function EMI() {
 
               // Group history by date
               const byDate = {}
-              historyData.forEach(h => { 
-                const d = h.logged_at.split('T')[0]
+              historyData.forEach(h => {
+                const d = (h.logged_at || '').split('T')[0]
+                if (!d) return
                 if(!byDate[d]) byDate[d] = []
                 byDate[d].push(h)
               })
 
-              const selectedDateData = selectedDate ? byDate[selectedDate] : []
+              const selectedDateData = (selectedDate && byDate[selectedDate]) || []
 
               return (
                 <>
@@ -764,6 +772,7 @@ export default function EMI() {
                             <th className="th">Mobile</th>
                             <th className="th">Due #</th>
                             <th className="th">Amount</th>
+                            <th className="th">Mode</th>
                             <th className="th">Collected By</th>
                             <th className="th">Role</th>
                           </tr>
@@ -775,9 +784,10 @@ export default function EMI() {
                               <td className="td font-medium">{item.customer_name}</td>
                               <td className="td">{item.customer_mobile || '—'}</td>
                               <td className="td text-center bg-orange-50 font-semibold">
-                                <span className="badge bg-orange-100 text-orange-700">Due {item.due_number}</span>
+                                <span className="badge bg-orange-100 text-orange-700">{item.due_number ? `Due ${item.due_number}` : 'Payment'}</span>
                               </td>
                               <td className="td font-bold text-green-600">{item.amount}</td>
+                              <td className="td"><span className="badge bg-gray-100 text-gray-600">{item.mode || '—'}</span></td>
                               <td className="td">{item.by_name}</td>
                               <td className="td"><span className={`badge role-${item.by_role}`}>{item.by_role}</span></td>
                             </tr>
@@ -813,8 +823,19 @@ export default function EMI() {
               </div>
             </div>
 
+            <div>
+              <label className="text-xs font-medium text-gray-700 block mb-1">Mode of Payment</label>
+              <select className="input w-full" value={collectedModal.mode || 'CASH'} onChange={e => setCollectedModal({ ...collectedModal, mode: e.target.value })}>
+                <option value="CASH">Cash</option>
+                <option value="UPI">UPI</option>
+                <option value="CARD">Card</option>
+                <option value="BANK">Bank Transfer</option>
+                <option value="CHEQUE">Cheque</option>
+              </select>
+            </div>
+
             <div className="bg-gray-50 rounded-lg p-3 text-xs text-gray-600">
-              ✓ This payment will be marked as collected and added to the customer's received amount.
+              ✓ This payment will be saved to EMI history with the date, time and mode of payment.
             </div>
           </div>
           

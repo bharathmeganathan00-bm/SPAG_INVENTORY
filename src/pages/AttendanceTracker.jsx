@@ -85,162 +85,82 @@ const AttendanceTracker = () => {
     }
   };
 
+  // IST calendar date for a timestamp
+  const istDay = (ts) => {
+    try { return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(ts)) }
+    catch { return '' }
+  }
+
+  // Single source of truth: read attendance sessions from checkout_logs (same as the Mark Attendance page)
+  const loadFromCheckoutLogs = async (viewType) => {
+    const { data, error } = await supabase.from('checkout_logs').select('*').order('check_in_time', { ascending: false })
+    if (error) { console.error(error); setToast({ message: error.message, type: 'error' }); return [] }
+    let rows = (data || [])
+      .filter(r => r.check_in_time && r.technician_id !== '00000000-0000-0000-0000-000000000000')
+      .map(r => ({
+        id: r.id,
+        employee_id: r.technician_id,
+        employee_name: r.technician_name || 'Unknown',
+        check_in_time: r.check_in_time,
+        check_out_time: r.check_out_time || null,
+        total_hours: r.total_hours ?? null,
+        total_minutes: r.check_out_time ? calculateTotalMinutes(r.check_in_time, r.check_out_time) : null,
+        checkout_type: r.check_out_time ? (r.checkout_type || 'normal') : 'pending',
+        attendance_date: istDay(r.check_in_time),
+      }))
+    const today = istDay(new Date().toISOString())
+    if (viewType === 'today') rows = rows.filter(r => r.attendance_date === today)
+    else if (viewType === 'date-range') rows = rows.filter(r => startDate && endDate && r.attendance_date >= startDate && r.attendance_date <= endDate)
+    else if (viewType === 'employee') rows = rows.filter(r => employeeId.trim() && (r.employee_id || '').includes(employeeId.trim()))
+    return await enrichAttendanceWithUserNames(rows)
+  }
+
   const handleViewChange = async (newView) => {
-    setView(newView);
-    setLoading(true);
+    setView(newView)
+    if (newView === 'employee' && !employeeId.trim()) {
+      setToast({ message: 'Please enter employee ID', type: 'warning' })
+      return
+    }
+    setLoading(true)
     try {
-      let data = [];
-      switch (newView) {
-        case 'today':
-          data = await getTodayAttendance();
-          break;
-        case 'date-range':
-          if (startDate && endDate) {
-            data = await getAttendanceByDateRange(startDate, endDate);
-          }
-          break;
-        case 'employee':
-          if (employeeId.trim()) {
-            data = await getEmployeeAttendance(employeeId);
-          } else {
-            setToast({
-              message: 'Please enter employee ID',
-              type: 'warning',
-            });
-            setView(view);
-            setLoading(false);
-            return;
-          }
-          break;
-        default:
-          break;
-      }
-      
-      // Merge checkout data
-      const mergedData = await mergeCheckoutData(data);
-      setAttendance(mergedData);
+      setAttendance(await loadFromCheckoutLogs(newView))
     } catch (error) {
-      setToast({
-        message: error.message || 'Error fetching attendance',
-        type: 'error',
-      });
-      setView(view);
+      setToast({ message: error.message || 'Error fetching attendance', type: 'error' })
     } finally {
-      setLoading(false);
+      setLoading(false)
     }
-  };
-
-  const mergeCheckoutData = async (attendanceData) => {
-    try {
-      // Fetch all checkout logs
-      const { data: checkoutLogs, error } = await supabase
-        .from('checkout_logs')
-        .select('*');
-
-      if (error) {
-        console.error('Error fetching checkout logs:', error);
-        return attendanceData;
-      }
-
-      // Merge checkout data with attendance records
-      const mergedData = attendanceData.map((attendance) => {
-        const checkout = checkoutLogs?.find(
-          (log) =>
-            log.technician_id === attendance.employee_id &&
-            new Date(log.check_in_time).toDateString() ===
-              new Date(attendance.attendance_date).toDateString()
-        );
-
-        // Calculate total minutes from check-in and check-out times
-        let totalMinutes = null;
-        if (checkout?.check_in_time && checkout?.check_out_time) {
-          totalMinutes = calculateTotalMinutes(checkout.check_in_time, checkout.check_out_time);
-        }
-
-        return {
-          ...attendance,
-          check_out_time: checkout?.check_out_time || null,
-          total_hours: checkout?.total_hours || null,
-          total_minutes: totalMinutes,
-          checkout_type: checkout?.checkout_type || 'pending',
-        };
-      });
-
-      return mergedData;
-    } catch (error) {
-      console.error('Error merging checkout data:', error);
-      return attendanceData;
-    }
-  };
+  }
 
   const handleDateRangeSearch = async () => {
-    if (!startDate || !endDate) {
-      setToast({
-        message: 'Please select both start and end dates',
-        type: 'warning',
-      });
-      return;
-    }
-
-    if (new Date(startDate) > new Date(endDate)) {
-      setToast({
-        message: 'Start date cannot be after end date',
-        type: 'warning',
-      });
-      return;
-    }
-
-    setLoading(true);
+    if (!startDate || !endDate) { setToast({ message: 'Please select both start and end dates', type: 'warning' }); return }
+    if (new Date(startDate) > new Date(endDate)) { setToast({ message: 'Start date cannot be after end date', type: 'warning' }); return }
+    setLoading(true)
     try {
-      const data = await getAttendanceByDateRange(startDate, endDate);
-      const mergedData = await mergeCheckoutData(data);
-      setAttendance(mergedData);
+      setAttendance(await loadFromCheckoutLogs('date-range'))
     } catch (error) {
-      setToast({
-        message: error.message || 'Error fetching attendance',
-        type: 'error',
-      });
+      setToast({ message: error.message || 'Error fetching attendance', type: 'error' })
     } finally {
-      setLoading(false);
+      setLoading(false)
     }
-  };
+  }
 
   const handleEmployeeSearch = async () => {
-    if (!employeeId.trim()) {
-      setToast({
-        message: 'Please enter employee ID',
-        type: 'warning',
-      });
-      return;
-    }
-
-    setLoading(true);
+    if (!employeeId.trim()) { setToast({ message: 'Please enter employee ID', type: 'warning' }); return }
+    setLoading(true)
     try {
-      const data = await getEmployeeAttendance(employeeId);
-      const mergedData = await mergeCheckoutData(data);
-      setAttendance(mergedData);
+      setAttendance(await loadFromCheckoutLogs('employee'))
     } catch (error) {
-      setToast({
-        message: error.message || 'Error fetching attendance',
-        type: 'error',
-      });
+      setToast({ message: error.message || 'Error fetching attendance', type: 'error' })
     } finally {
-      setLoading(false);
+      setLoading(false)
     }
-  };
+  }
 
   // Calculate statistics
-  const filteredAttendance = selectedTechnician 
-    ? attendance.filter(a => {
-        const match = a.employee_id === selectedTechnician;
-        console.log(`Checking ${a.employee_id} === ${selectedTechnician}: ${match}`);
-        return match;
-      })
-    : attendance;
-
-  console.log('Total attendance records:', attendance.length);
-  console.log('Filtered attendance records:', filteredAttendance.length);
-  console.log('Selected technician ID:', selectedTechnician);
+  const filteredAttendance = (selectedTechnician
+    ? attendance.filter(a => a.employee_id === selectedTechnician)
+    : attendance
+  ).filter(a => a.employee_id !== '00000000-0000-0000-0000-000000000000') // hide test/placeholder rows
 
   const stats = {
     totalRecords: filteredAttendance.length,
@@ -390,9 +310,6 @@ const AttendanceTracker = () => {
                 <p className="text-xs text-blue-700 mt-1">
                   Found {filteredAttendance.length} records
                 </p>
-                <p className="text-xs text-blue-600 mt-1 font-mono">
-                  ID: {selectedTechnician}
-                </p>
               </div>
             )}
           </div>
@@ -430,26 +347,6 @@ const AttendanceTracker = () => {
             </div>
           )}
 
-          {/* Debug Info: Show available employee IDs */}
-          {attendance.length > 0 && (
-            <div className="bg-gray-50 border border-gray-200 p-4 rounded mt-6 text-xs text-gray-600">
-              <p className="font-bold mb-2">🔍 Debug: Available Employee IDs in Data</p>
-              <div className="flex flex-wrap gap-2">
-                {Array.from(new Set(attendance.map(a => a.employee_id))).map(empId => (
-                  <span 
-                    key={empId} 
-                    className={`px-2 py-1 rounded font-mono ${
-                      selectedTechnician === empId 
-                        ? 'bg-blue-200 text-blue-800 font-bold' 
-                        : 'bg-gray-200 text-gray-700'
-                    }`}
-                  >
-                    {empId}
-                  </span>
-                ))}
-              </div>
-            </div>
-          )}
         </div>
 
         {/* Statistics */}
