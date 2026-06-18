@@ -15,6 +15,8 @@ export default function Analytics() {
   const [movements, setMov]= useState([])
   const [onlineOrders, setOnlineOrders] = useState([])
   const [enquiries, setEnquiries] = useState([])
+  const [serviceCalls, setServiceCalls] = useState([]) // customer payments (income source)
+  const [priceMap, setPriceMap] = useState({})         // stock id/name -> cost basis = max(PP, LP)
   const [target, setTarget]= useState(business==='b2c'?1500000:3500000)
   const [anaShared, setShared] = useState(false)
   const isMgr = user.role === 'manager'
@@ -32,22 +34,45 @@ export default function Analytics() {
   }
 
   async function loadData() {
-    const start = format(startOfMonth(monthDate),'yyyy-MM-dd')
-    const end   = format(endOfMonth(monthDate),'yyyy-MM-dd')+'T23:59:59'
-    const [movRes, ordersRes, enquiriesRes] = await Promise.all([
+    // Pull a 6-month window so the trend chart is real (not random)
+    const windowStart = format(startOfMonth(subMonths(monthDate,5)),'yyyy-MM-dd')
+    const monthStart  = format(startOfMonth(monthDate),'yyyy-MM-dd')
+    const monthEnd    = format(endOfMonth(monthDate),'yyyy-MM-dd')+'T23:59:59'
+    const [movRes, ordersRes, enquiriesRes, scRes, custRes, stockRes] = await Promise.all([
       supabase.from('stock_movements')
         .select('*').eq('business', business)
-        .gte('created_at', start).lte('created_at', end)
+        .gte('created_at', windowStart).lte('created_at', monthEnd)
         .order('created_at',{ascending:false}),
       supabase.from('online_orders')
         .select('*').eq('business', business)
-        .gte('created_at', start).lte('created_at', end)
+        .gte('created_at', windowStart).lte('created_at', monthEnd)
         .order('created_at',{ascending:false}),
       supabase.from('call_enquiries')
         .select('*')
-        .gte('created_at', start).lte('created_at', end)
-        .order('created_at',{ascending:false})
+        .gte('created_at', monthStart).lte('created_at', monthEnd)
+        .order('created_at',{ascending:false}),
+      supabase.from('service_calls')
+        .select('id,customer_id,total_amount,received_amount,pending_amount,call_datetime')
+        .gte('call_datetime', windowStart).lte('call_datetime', monthEnd)
+        .order('call_datetime',{ascending:false}),
+      supabase.from('customers').select('id,business_type'),
+      supabase.from('stock').select('id,name,purchase_price,landing_price').eq('business', business),
     ])
+
+    // Cost basis per stock item = the higher of purchase price (PP) and landing price (LP)
+    const pm = {}
+    ;(stockRes.data||[]).forEach(s => {
+      const c = Math.max(Number(s.purchase_price)||0, Number(s.landing_price)||0)
+      pm[s.id] = c
+      if (s.name) pm[s.name.toLowerCase()] = c
+    })
+    setPriceMap(pm)
+
+    // Keep only service calls whose customer belongs to the current business
+    const custBiz = {}
+    ;(custRes.data||[]).forEach(c => { custBiz[c.id] = c.business_type })
+    setServiceCalls((scRes.data||[]).filter(sc => custBiz[sc.customer_id] === business))
+
     setMov(movRes.data||[])
     setOnlineOrders(ordersRes.data||[])
     setEnquiries(enquiriesRes.data||[])
@@ -67,11 +92,34 @@ export default function Analytics() {
     await logAction(user, 'settings', `${business.toUpperCase()} monthly target updated to ${fmtM(Number(val))}`)
   }
 
-  const revenue = movements.filter(m=>m.type==='use'||m.type==='dispatch').reduce((a,m)=>a+Math.abs(m.qty_change||0)*(m.selling_price||0),0)
-  const expense = movements.filter(m=>m.type==='use'||m.type==='dispatch').reduce((a,m)=>a+Math.abs(m.qty_change||0)*(m.landing_price||0),0)
-  const onlineRevenue = onlineOrders.reduce((a,o)=>a+(o.quantity_ordered*o.order_price),0)
-  const totalIncome = revenue + onlineRevenue
-  const pct     = Math.min(100, Math.round(totalIncome/target*100))
+  // Expense per unit = the higher of purchase price (PP) and landing price (LP)
+  const cost = (m) => priceMap[m.stock_id] ?? priceMap[(m.stock_name||'').toLowerCase()] ?? 0
+  const inMonth = (d) => { const x = new Date(d); return x >= startOfMonth(monthDate) && x <= endOfMonth(monthDate) }
+
+  // Current-month slices
+  const movMonth    = movements.filter(m => inMonth(m.created_at))
+  const scMonth     = serviceCalls.filter(sc => inMonth(sc.call_datetime))
+  const ordersMonth = onlineOrders.filter(o => inMonth(o.created_at))
+
+  // INCOME — from actual customer purchases (service calls) + online orders
+  const customerSales    = scMonth.reduce((a,sc)=>a+(Number(sc.total_amount)||0),0)    // total billed
+  const customerReceived = scMonth.reduce((a,sc)=>a+(Number(sc.received_amount)||0),0)  // cash collected
+  const customerPending  = scMonth.reduce((a,sc)=>a+(Number(sc.pending_amount)||0),0)
+  const onlineRevenue    = ordersMonth.reduce((a,o)=>a+((o.quantity_ordered||0)*(o.order_price||0)),0)
+  const totalIncome      = customerSales + onlineRevenue
+  const totalReceived    = customerReceived + onlineRevenue
+
+  // STOCK FLOW + EXPENSE (cost = max(PP, LP))
+  const outMoves = movMonth.filter(m=>m.type==='use'||m.type==='dispatch')
+  const inMoves  = movMonth.filter(m=>m.type==='receive')
+  const unitsOut = outMoves.reduce((a,m)=>a+Math.abs(m.qty_change||0),0)
+  const unitsIn  = inMoves.reduce((a,m)=>a+Math.abs(m.qty_change||0),0)
+  const cogs       = outMoves.reduce((a,m)=>a+Math.abs(m.qty_change||0)*cost(m),0) // cost of items used/sold
+  const stockSpend = inMoves.reduce((a,m)=>a+Math.abs(m.qty_change||0)*cost(m),0)  // money spent restocking
+  const grossProfit = totalIncome - cogs
+  const netProfit   = totalIncome - cogs
+
+  const pct     = Math.min(100, Math.round(totalIncome/(target||1)*100))
   const barCol  = pct>=100?'#3B6D11':pct>=60?'#185FA5':'#E24B4A'
 
   // Spare purchase calculations
@@ -85,13 +133,20 @@ export default function Analytics() {
   const spareTypeLabels = Object.keys(spareTypeMap)
   const spareTypeData = spareTypeLabels.map(k => spareTypeMap[k])
 
-  // Last 6 months bar chart
+  // Last 6 months — REAL sales per month (customer + online)
   const months6 = Array.from({length:6},(_,i)=>subMonths(monthDate,5-i))
   const monthLabels = months6.map(m=>format(m,"MMM ''yy"))
+  const monthlySales = months6.map(mm => {
+    const s = startOfMonth(mm), e = endOfMonth(mm)
+    const within = (d) => { const x=new Date(d); return x>=s && x<=e }
+    const sc = serviceCalls.filter(x=>within(x.call_datetime)).reduce((a,x)=>a+(Number(x.total_amount)||0),0)
+    const on = onlineOrders.filter(x=>within(x.created_at)).reduce((a,x)=>a+((x.quantity_ordered||0)*(x.order_price||0)),0)
+    return sc + on
+  })
 
-  // Category doughnut
+  // Category doughnut (units out, current month)
   const catMap = {}
-  movements.filter(m=>m.type==='use'||m.type==='dispatch').forEach(m=>{
+  outMoves.forEach(m=>{
     const cat = m.stock_name?.split(' ')[0] || 'Other'
     catMap[cat] = (catMap[cat]||0) + Math.abs(m.qty_change||0)
   })
@@ -99,15 +154,15 @@ export default function Analytics() {
   const catData   = catLabels.map(k=>catMap[k])
   const catColors = ['#185FA5','#059669','#854F0B','#534AB7','#993C1D','#3B6D11','#BA7517','#888780','#0C447C','#712B13']
 
-  // Stock movement table
+  // Stock movement table (current month, expense = max(PP, LP))
   const stockMap = {}
-  movements.forEach(m => {
+  movMonth.forEach(m => {
     if (!stockMap[m.stock_name]) stockMap[m.stock_name] = { name:m.stock_name, received:0, used:0, revenue:0, expense:0 }
-    if (m.type==='receive') stockMap[m.stock_name].received += m.qty_change||0
+    if (m.type==='receive') stockMap[m.stock_name].received += Math.abs(m.qty_change||0)
     if (m.type==='use'||m.type==='dispatch') {
       stockMap[m.stock_name].used += Math.abs(m.qty_change||0)
       stockMap[m.stock_name].revenue += Math.abs(m.qty_change||0)*(m.selling_price||0)
-      stockMap[m.stock_name].expense += Math.abs(m.qty_change||0)*(m.landing_price||0)
+      stockMap[m.stock_name].expense += Math.abs(m.qty_change||0)*cost(m)
     }
   })
   const moveRows = Object.values(stockMap).sort((a,b)=>b.revenue-a.revenue)
@@ -165,35 +220,44 @@ export default function Analytics() {
         <div className="text-xs text-gray-500">{pct>=100?'Target achieved!':'Remaining: '+fmtM(Math.max(0, target-totalIncome))}</div>
       </div>
 
-      {/* Metric cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 mb-4">
+      {/* Metric cards — income, cash, cost, profit */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-3">
         {[
-          { l:'Total Income ₹', v:fmtM(totalIncome), c:'text-green-700', bg:'bg-green-50' },
-          { l:'Installation/Service ₹', v:fmtM(revenue), c:'text-blue-700', bg:'bg-blue-50' },
-          { l:'Online Revenue ₹', v:fmtM(onlineRevenue), c:'text-purple-700', bg:'bg-purple-50' },
-          { l:'Stock Expense (LP) ₹', v:fmtM(expense), c:'text-red-700', bg:'bg-red-50' },
-          { l:'Net Profit ₹', v:fmtM(totalIncome - expense), c:(totalIncome - expense >= 0 ? 'text-emerald-700' : 'text-red-700'), bg:(totalIncome - expense >= 0 ? 'bg-emerald-50' : 'bg-red-50') },
+          { l:'Total Sales (Income) ₹', v:fmtM(totalIncome), c:'text-green-700', bg:'bg-green-50' },
+          { l:'Cash Received ₹', v:fmtM(totalReceived), c:'text-blue-700', bg:'bg-blue-50' },
+          { l:'Pending to Collect ₹', v:fmtM(customerPending), c:'text-amber-700', bg:'bg-amber-50' },
+          { l:'Stock Cost / COGS ₹', v:fmtM(cogs), c:'text-red-700', bg:'bg-red-50' },
+          { l:'Net Profit ₹', v:fmtM(netProfit), c:(netProfit>=0?'text-emerald-700':'text-red-700'), bg:(netProfit>=0?'bg-emerald-50':'bg-red-50') },
+          { l:'Stock Purchase Spend ₹', v:fmtM(stockSpend), c:'text-purple-700', bg:'bg-purple-50' },
         ].map(m=>(
           <div key={m.l} className={`${m.bg} rounded-xl p-3`}>
             <div className="text-xs text-gray-500 mb-1">{m.l}</div>
-            <div className={`text-xl font-medium ${m.c}`}>{m.v}</div>
+            <div className={`text-lg sm:text-xl font-medium ${m.c}`}>{m.v}</div>
           </div>
         ))}
+      </div>
+
+      {/* Stock flow + profit summary */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
+        <div className="bg-gray-50 rounded-xl p-3"><div className="text-xs text-gray-500 mb-1">Stock In (units)</div><div className="text-lg sm:text-xl font-medium text-green-700">+{unitsIn}</div></div>
+        <div className="bg-gray-50 rounded-xl p-3"><div className="text-xs text-gray-500 mb-1">Stock Out (units)</div><div className="text-lg sm:text-xl font-medium text-amber-700">-{unitsOut}</div></div>
+        <div className="bg-gray-50 rounded-xl p-3"><div className="text-xs text-gray-500 mb-1">Gross Profit ₹</div><div className="text-lg sm:text-xl font-medium" style={{color:grossProfit>=0?'#059669':'#DC2626'}}>{fmtM(grossProfit)}</div></div>
+        <div className="bg-gray-50 rounded-xl p-3"><div className="text-xs text-gray-500 mb-1">Online Revenue ₹</div><div className="text-lg sm:text-xl font-medium text-purple-700">{fmtM(onlineRevenue)}</div></div>
       </div>
 
       {/* Charts */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-2 sm:gap-4 mb-4 overflow-x-auto">
         <div className="card">
-          <div className="section-title">Revenue vs target — 6 months</div>
+          <div className="section-title">Sales vs target — 6 months</div>
           <div className="flex gap-4 text-xs text-gray-500 mb-2">
-            <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-sm inline-block" style={{background:isB2C?'#185FA5':'#059669'}}/> Revenue</span>
+            <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-sm inline-block" style={{background:isB2C?'#185FA5':'#059669'}}/> Sales</span>
             <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-sm inline-block bg-red-400"/> Target</span>
           </div>
           <div style={{position:'relative',height:180}}>
             <Bar data={{
               labels: monthLabels,
               datasets:[
-                { label:'Revenue', data: monthLabels.map(()=>Math.round(revenue*Math.random()*1.2+revenue*0.4)),
+                { label:'Sales', data: monthlySales,
                   backgroundColor: isB2C?'rgba(24,95,165,0.7)':'rgba(5,150,105,0.7)', borderRadius:4 },
                 { label:'Target', data: monthLabels.map(()=>target),
                   type:'line', borderColor:'#EF4444', borderDash:[5,4], borderWidth:2, pointRadius:0, fill:false },
@@ -224,7 +288,7 @@ export default function Analytics() {
           <table className="w-full text-xs">
             <thead><tr>
               <th className="th">Item</th><th className="th">+Received</th><th className="th">-Used/Sold</th>
-              <th className="th">Revenue ₹</th><th className="th">Expense (LP) ₹</th><th className="th">Profit ₹</th>
+              <th className="th">Revenue ₹</th><th className="th">Cost (max PP/LP) ₹</th><th className="th">Profit ₹</th>
             </tr></thead>
             <tbody>
               {moveRows.map((r,i)=>(

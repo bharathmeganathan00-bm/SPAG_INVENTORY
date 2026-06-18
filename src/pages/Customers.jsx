@@ -1252,19 +1252,29 @@ export default function Customers() {
                 <div>
                   <label className="label text-sm font-semibold mb-2">Choose Category:</label>
                   <div className="flex flex-wrap gap-2">
-                    {['Cabinet', 'Filter', 'Fittings & Accessories', 'Pump & Electrical', 'Fully Automatic Water Level Controller'].map(cat => (
-                      <button
-                        key={cat}
-                        onClick={() => {setSelectedCategory(cat); setCategorySearch('')}}
-                        className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${
-                          selectedCategory === cat 
-                            ? 'bg-blue-600 text-white shadow-md' 
-                            : 'bg-white border-2 border-blue-300 text-blue-600 hover:bg-blue-50'
-                        }`}
-                      >
-                        {cat}
-                      </button>
-                    ))}
+                    {(() => {
+                      // Build category buttons from the categories actually present in inventory,
+                      // so any category (e.g. "Fully Automatic Water Level Controller") shows up reliably.
+                      const preferred = ['Cabinet', 'Filter', 'Fittings & Accessories', 'Pump & Electrical', 'Fully Automatic Water Level Controller']
+                      const present = [...new Set(allLocationsStock.map(i => i.category).filter(Boolean))]
+                      const cats = [
+                        ...preferred.filter(c => present.includes(c)),
+                        ...present.filter(c => !preferred.includes(c)).sort(),
+                      ]
+                      return cats.map(cat => (
+                        <button
+                          key={cat}
+                          onClick={() => {setSelectedCategory(cat); setCategorySearch('')}}
+                          className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${
+                            selectedCategory === cat
+                              ? 'bg-blue-600 text-white shadow-md'
+                              : 'bg-white border-2 border-blue-300 text-blue-600 hover:bg-blue-50'
+                          }`}
+                        >
+                          {cat}
+                        </button>
+                      ))
+                    })()}
                   </div>
                 </div>
 
