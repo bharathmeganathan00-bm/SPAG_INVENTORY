@@ -427,7 +427,7 @@ const Attendance = () => {
           {/* Mark Attendance */}
           <div>
             <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-8">
-              <h2 className="text-2xl font-bold text-gray-800 mb-6">Mark Attendance</h2>
+              <h2 className="text-xl sm:text-2xl font-bold text-gray-800 mb-4 sm:mb-6">Mark Attendance</h2>
               
               {scanMode ? (
                 <div>
@@ -533,8 +533,8 @@ const Attendance = () => {
 
           {/* Today's Attendance */}
           <div>
-            <div className="bg-white rounded-2xl shadow-lg p-8">
-              <h2 className="text-2xl font-bold text-gray-800 mb-6">Today's Attendance</h2>
+            <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-8">
+              <h2 className="text-xl sm:text-2xl font-bold text-gray-800 mb-4 sm:mb-6">Today's Attendance</h2>
               {todayAttendance.length > 0 ? (
                 <div className="space-y-3 max-h-96 overflow-y-auto">
                   {todayAttendance.map((record, index) => (

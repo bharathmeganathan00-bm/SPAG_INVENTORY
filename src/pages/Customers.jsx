@@ -286,9 +286,15 @@ export default function Customers() {
             }
             
             if (stockItem) {
-              const before = stockItem.qty
-              const after = before - spare.qty
-              
+              const before = Number(stockItem.qty) || 0
+              if (before <= 0) {
+                // Out of stock — never create negative stock
+                console.warn(`Skipping ${spare.name}: out of stock`)
+                continue
+              }
+              const reduceBy = Math.min(Number(spare.qty) || 0, before)
+              const after = before - reduceBy
+
               // Update stock quantity
               const { error: updateError } = await supabase
                 .from('stock')
@@ -313,7 +319,7 @@ export default function Customers() {
                   business: activeTab,
                   branch: form.branch || inventoryLocation,
                   type: 'dispatch',
-                  qty_change: -spare.qty,
+                  qty_change: -reduceBy,
                   qty_before: before,
                   qty_after: after,
                   selling_price: stockItem.selling_price || 0,
@@ -327,7 +333,7 @@ export default function Customers() {
               }
               
               // Log action
-              await logAction(user, 'stock', `Reduced ${spare.qty} units of ${spare.name} for customer "${form.name}" [${activeTab.toUpperCase()}] [${form.branch === 'head_office' ? 'Head Office' : 'Branch 1'}]`, form.branch || inventoryLocation)
+              await logAction(user, 'stock', `Reduced ${reduceBy} units of ${spare.name} for customer "${form.name}" [${activeTab.toUpperCase()}] [${form.branch === 'head_office' ? 'Head Office' : 'Branch 1'}]`, form.branch || inventoryLocation)
             }
           } catch (err) {
             console.warn(`Error processing spare ${spare.name}:`, err.message)
@@ -1306,20 +1312,25 @@ export default function Customers() {
                                 const selectedQty = existing ? existing.qty : 0;
                                 const locationLabel = item.branch === 'head_office' ? '📦 HEAD' : '🏢 BR1';
                                 
+                                const outOfStock = (Number(item.qty) || 0) <= 0;
                                 return (
-                                  <tr key={`${item.id}-${item.branch}`} className="border-b border-gray-200 hover:bg-blue-50 transition">
+                                  <tr key={`${item.id}-${item.branch}`} className={`border-b border-gray-200 transition ${outOfStock ? 'opacity-50' : 'hover:bg-blue-50'}`}>
                                     <td className="px-3 py-2 text-gray-800 font-medium">{item.name}</td>
                                     <td className="px-3 py-2 text-center text-gray-600">{locationLabel}</td>
-                                    <td className="px-3 py-2 text-center font-semibold">{item.qty}</td>
+                                    <td className={`px-3 py-2 text-center font-semibold ${outOfStock ? 'text-red-500' : ''}`}>{item.qty}</td>
                                     <td className="px-3 py-2 text-center">
-                                      <input 
-                                        type="number" 
-                                        min="0" 
-                                        max={item.qty} 
-                                        value={selectedQty} 
+                                      {outOfStock ? (
+                                        <span className="text-xs text-red-500 font-medium whitespace-nowrap">Out of stock</span>
+                                      ) : (
+                                      <input
+                                        type="number"
+                                        min="0"
+                                        max={item.qty}
+                                        value={selectedQty}
                                         onChange={e => {
-                                          const newQty = parseInt(e.target.value) || 0;
-                                          if (newQty === 0) {
+                                          let newQty = parseInt(e.target.value) || 0;
+                                          if (newQty > item.qty) newQty = item.qty; // can't exceed available stock
+                                          if (newQty <= 0) {
                                             setSelectedSpares(s => s.filter(x => x.id !== item.id));
                                           } else {
                                             setSelectedSpares(s => {
@@ -1335,6 +1346,7 @@ export default function Customers() {
                                         className="input w-12 text-center text-sm py-1"
                                         placeholder="0"
                                       />
+                                      )}
                                     </td>
                                   </tr>
                                 );

@@ -29,6 +29,8 @@ export default function Inventory() {
   const [custQty, setCustQty] = useState(1)
   const [custName, setCustName] = useState('')
   const [custNote, setCustNote] = useState('')
+  const [editItemModal, setEditItemModal] = useState(null)
+  const [editForm, setEditForm] = useState(null)
 
   useEffect(() => { load() }, [business, inventoryLocation])
 
@@ -125,6 +127,30 @@ export default function Inventory() {
     setReduceCustomer(null); setCustQty(1); setCustName(''); setCustNote(''); load()
   }
 
+  function openEdit(item) {
+    setEditForm({ ...item })
+    setEditItemModal(item)
+  }
+
+  async function saveEditItem() {
+    if (!editItemModal || !editForm) return
+    const upd = {
+      name: editForm.name,
+      category: editForm.category,
+      qty: Number(editForm.qty) || 0,
+      min_qty: Number(editForm.min_qty) || 0,
+      landing_price: Number(editForm.landing_price) || 0,
+      purchase_price: Number(editForm.purchase_price) || 0,
+      selling_price: Number(editForm.selling_price) || 0,
+      notes: editForm.notes || '',
+      last_updated_by: user.name,
+      last_updated_at: new Date().toISOString(),
+    }
+    await supabase.from('stock').update(upd).eq('id', editItemModal.id)
+    await logAction(user, 'stock', `${editForm.name} edited [${business.toUpperCase()}]`, inventoryLocation)
+    setEditItemModal(null); setEditForm(null); load()
+  }
+
   const isB2C = business === 'b2c'
   const isHeadOffice = inventoryLocation === 'head_office'
   const componentCategories = ['Cabinet', 'Filter', 'Pump & Electrical','Fully Automatic Water Level Controller', 'Fittings & Accessories', 'Other']
@@ -192,27 +218,29 @@ export default function Inventory() {
   return (
     <div>
       {/* Inventory Location + B2C / B2B switcher */}
-      <div className="flex items-center gap-3 mb-4">
+      <div className="flex flex-col sm:flex-row sm:items-center gap-3 mb-4">
         <h1 className="page-title mb-0">Inventory</h1>
-        <div className="flex rounded-lg overflow-hidden border border-gray-200 text-xs">
-          <button onClick={()=>setInventoryLocation('head_office')}
-            className={`px-4 py-1.5 font-medium transition-colors ${isHeadOffice?'bg-purple-500 text-white':'bg-white text-gray-500 hover:bg-gray-50'}`}>
-            📦 Head Office
-          </button>
-          <button onClick={()=>setInventoryLocation('branch_1')}
-            className={`px-4 py-1.5 font-medium transition-colors ${!isHeadOffice?'bg-green-500 text-white':'bg-white text-gray-500 hover:bg-gray-50'}`}>
-            🏢 Branch 1
-          </button>
-        </div>
-        <div className="flex rounded-lg overflow-hidden border border-gray-200 text-xs ml-2">
-          <button onClick={()=>setBusiness('b2c')}
-            className={`px-4 py-1.5 font-medium transition-colors ${isB2C?'bg-blue-500 text-white':'bg-white text-gray-500 hover:bg-gray-50'}`}>
-            B2C — RO Parts
-          </button>
-          <button onClick={()=>setBusiness('b2b')}
-            className={`px-4 py-1.5 font-medium transition-colors ${!isB2C?'bg-emerald-500 text-white':'bg-white text-gray-500 hover:bg-gray-50'}`}>
-            B2B — Commercial
-          </button>
+        <div className="flex flex-wrap gap-2">
+          <div className="flex rounded-lg overflow-hidden border border-gray-200 text-xs sm:text-xs flex-1 sm:flex-none">
+            <button onClick={()=>setInventoryLocation('head_office')}
+              className={`flex-1 px-3 sm:px-4 py-2 sm:py-1.5 font-medium transition-colors ${isHeadOffice?'bg-purple-500 text-white':'bg-white text-gray-500 hover:bg-gray-50'}`}>
+              📦 Head Office
+            </button>
+            <button onClick={()=>setInventoryLocation('branch_1')}
+              className={`flex-1 px-3 sm:px-4 py-2 sm:py-1.5 font-medium transition-colors ${!isHeadOffice?'bg-green-500 text-white':'bg-white text-gray-500 hover:bg-gray-50'}`}>
+              🏢 Branch 1
+            </button>
+          </div>
+          <div className="flex rounded-lg overflow-hidden border border-gray-200 text-xs flex-1 sm:flex-none">
+            <button onClick={()=>setBusiness('b2c')}
+              className={`flex-1 px-3 sm:px-4 py-2 sm:py-1.5 font-medium transition-colors ${isB2C?'bg-blue-500 text-white':'bg-white text-gray-500 hover:bg-gray-50'}`}>
+              B2C — RO Parts
+            </button>
+            <button onClick={()=>setBusiness('b2b')}
+              className={`flex-1 px-3 sm:px-4 py-2 sm:py-1.5 font-medium transition-colors ${!isB2C?'bg-emerald-500 text-white':'bg-white text-gray-500 hover:bg-gray-50'}`}>
+              B2B — Commercial
+            </button>
+          </div>
         </div>
       </div>
 
@@ -244,12 +272,12 @@ export default function Inventory() {
           <option value="low">Low</option>
           <option value="out">Out of stock</option>
         </select>
-        <div className="ml-auto flex gap-2">
-          {canEdit && <button className="btn-primary btn-sm rounded-lg" onClick={()=>setAddModal(true)}>+ Add item</button>}
-          <span className="text-xs text-gray-400 self-center">{canEdit ? 'Click any cell to edit' : 'View only'}</span>
+        <div className="sm:ml-auto flex gap-2 w-full sm:w-auto">
+          {canEdit && <button className="btn-primary btn-sm rounded-lg flex-1 sm:flex-none py-2" onClick={()=>setAddModal(true)}>+ Add item</button>}
+          <span className="text-xs text-gray-400 self-center hidden sm:inline">{canEdit ? 'Click any cell to edit' : 'View only'}</span>
         </div>
       </div>
-      <p className="text-xs text-gray-400 mb-3 sm:mb-0">Click any cell (desktop) to edit</p>
+      <p className="text-xs text-gray-400 mb-3 sm:mb-0 hidden md:block">Click any cell (desktop) to edit</p>
 
       {/* Desktop Table */}
       <div className="hidden md:block bg-white border border-gray-100 rounded-xl overflow-hidden">
@@ -338,74 +366,64 @@ export default function Inventory() {
       </div>
 
       {/* Mobile Card View */}
-      <div className="md:hidden space-y-2">
+      <div className="md:hidden space-y-3">
         {filtered.length===0 ? (
-          <p className="text-xs text-gray-400 text-center py-8 bg-white rounded-lg">No items found</p>
+          <p className="text-sm text-gray-400 text-center py-8 bg-white rounded-lg">No items found</p>
         ) : (
           filtered.map((s,i)=>{
-            const st = s.qty===0?'danger':s.qty<=s.min_qty?'warn':'ok'
             const lbl = s.qty===0?'Out of stock':s.qty<=s.min_qty?'Low':'OK'
             const badgeColor = s.qty===0?'bg-red-100 text-red-700':s.qty<=s.min_qty?'bg-amber-100 text-amber-700':'bg-green-100 text-green-700'
             return(
-              <div key={s.id} className={`${isB2C?'bg-blue-50':'bg-emerald-50'} rounded-lg p-3 border ${isB2C?'border-blue-200':'border-emerald-200'}`}>
-                {/* Item name and category */}
-                <div className="mb-2">
-                  <h3 className="font-semibold text-gray-800 text-sm">{s.name}</h3>
-                  <p className="text-xs text-gray-600">{s.category}</p>
+              <div key={s.id} className={`${isB2C?'bg-blue-50':'bg-emerald-50'} rounded-xl p-4 border ${isB2C?'border-blue-200':'border-emerald-200'}`}>
+                {/* Item name + status */}
+                <div className="flex items-start justify-between gap-2 mb-3">
+                  <div className="min-w-0">
+                    <h3 className="font-semibold text-gray-900 text-base leading-tight break-words">{s.name}</h3>
+                    <p className="text-sm text-gray-500 mt-0.5">{s.category||'—'}</p>
+                  </div>
+                  <span className={`text-xs font-semibold px-2.5 py-1 rounded-full ${badgeColor} whitespace-nowrap`}>{lbl}</span>
                 </div>
 
-                {/* Stock info grid */}
-                <div className="grid grid-cols-3 gap-2 mb-2 pb-2 border-b border-gray-200">
-                  <div className="text-center">
-                    <p className="text-xs text-gray-600">Qty</p>
-                    <p className="font-bold text-gray-800">{s.qty}</p>
+                {/* Stock info */}
+                <div className="grid grid-cols-3 gap-2 mb-3 pb-3 border-b border-gray-200 text-center">
+                  <div>
+                    <p className="text-xs text-gray-500">Qty</p>
+                    <p className="font-bold text-gray-900 text-lg">{s.qty}</p>
                   </div>
-                  <div className="text-center">
-                    <p className="text-xs text-gray-600">Min</p>
-                    <p className="font-bold text-gray-800">{s.min_qty}</p>
+                  <div>
+                    <p className="text-xs text-gray-500">Min</p>
+                    <p className="font-bold text-gray-900 text-lg">{s.min_qty}</p>
                   </div>
-                  <div className="text-center">
-                    <p className="text-xs text-gray-600">Status</p>
-                    <span className={`badge text-xs ${badgeColor}`}>{lbl}</span>
+                  <div>
+                    <p className="text-xs text-gray-500">Value</p>
+                    <p className="font-bold text-gray-900 text-sm pt-2">{canEdit?fmtM(s.qty*s.selling_price):'—'}</p>
                   </div>
                 </div>
 
                 {/* Prices - Manager and Admin */}
                 {canEdit && (
-                  <div className="grid grid-cols-3 gap-2 mb-2 pb-2 border-b border-gray-200 text-xs">
-                    <div>
-                      <p className="text-gray-600">LP</p>
-                      <p className="font-medium text-orange-600">{fmtM(s.landing_price)}</p>
-                    </div>
-                    <div>
-                      <p className="text-gray-600">PP</p>
-                      <p className="font-medium text-green-600">{fmtM(s.purchase_price)}</p>
-                    </div>
-                    <div>
-                      <p className="text-gray-600">SP</p>
-                      <p className="font-medium text-blue-600">{fmtM(s.selling_price)}</p>
-                    </div>
+                  <div className="grid grid-cols-3 gap-2 mb-3 pb-3 border-b border-gray-200 text-center">
+                    <div><p className="text-xs text-gray-500">LP ₹</p><p className="font-semibold text-orange-600 text-sm">{fmtM(s.landing_price)}</p></div>
+                    <div><p className="text-xs text-gray-500">PP ₹</p><p className="font-semibold text-green-600 text-sm">{fmtM(s.purchase_price)}</p></div>
+                    <div><p className="text-xs text-gray-500">SP ₹</p><p className="font-semibold text-blue-600 text-sm">{fmtM(s.selling_price)}</p></div>
                   </div>
                 )}
 
                 {/* Notes */}
-                {s.notes && <p className="text-xs text-gray-600 mb-2 italic">{s.notes}</p>}
+                {s.notes && <p className="text-sm text-gray-600 mb-3 italic">{s.notes}</p>}
 
-                {/* Action buttons */}
-                <div className="flex gap-1.5 flex-wrap">
-                  {(isMgr || isAdmin) && (
-                    <>
-                      <button className="text-xs bg-green-50 text-green-700 border border-green-200 rounded px-2.5 py-1 hover:bg-green-100 font-medium" onClick={()=>setReceive(s)}>Receive</button>
-                      <button className="text-xs bg-orange-50 text-orange-700 border border-orange-200 rounded px-2.5 py-1 hover:bg-orange-100 font-medium" onClick={()=>setUseModal(s)}>Use</button>
-                    </>
-                  )}
-                  {canEdit && (
-                    <>
-                      <button className="text-xs bg-blue-50 text-blue-700 border border-blue-200 rounded px-2.5 py-1 hover:bg-blue-100" onClick={()=>setEditingCell({id:s.id,field:'name'})}>Edit</button>
-                      <button className="text-xs bg-red-50 text-red-700 border border-red-200 rounded px-2.5 py-1 hover:bg-red-100" onClick={()=>deleteItem(s.id, s.name)}>Delete</button>
-                    </>
-                  )}
-                </div>
+                {/* Action buttons — large touch targets */}
+                {canEdit ? (
+                  <div className="grid grid-cols-2 gap-2">
+                    <button className="text-sm bg-green-600 text-white rounded-lg py-2.5 font-medium active:scale-95 transition" onClick={()=>setReceive({id:s.id,name:s.name})}>+ Receive</button>
+                    <button className="text-sm bg-orange-500 text-white rounded-lg py-2.5 font-medium active:scale-95 transition disabled:opacity-40" onClick={()=>setUseModal({id:s.id,name:s.name})} disabled={s.qty===0}>Use</button>
+                    <button className="text-sm bg-blue-600 text-white rounded-lg py-2.5 font-medium active:scale-95 transition disabled:opacity-40" onClick={()=>{setReduceCustomer({id:s.id,name:s.name}); setCustQty(1); setCustName(''); setCustNote('')}} disabled={s.qty===0}>📦 Sell</button>
+                    <button className="text-sm bg-white text-gray-700 border border-gray-300 rounded-lg py-2.5 font-medium active:scale-95 transition" onClick={()=>openEdit(s)}>✏️ Edit</button>
+                    <button className="text-sm bg-red-50 text-red-700 border border-red-200 rounded-lg py-2.5 font-medium active:scale-95 transition col-span-2" onClick={()=>deleteItem(s.id, s.name)}>Delete</button>
+                  </div>
+                ) : (
+                  <p className="text-xs text-gray-400">View only</p>
+                )}
               </div>
             )
           })
@@ -482,6 +500,32 @@ export default function Inventory() {
           <ModalFooter>
             <button className="btn" onClick={()=>setReduceCustomer(null)}>Cancel</button>
             <button className="btn-primary rounded-lg px-4 py-1.5 text-sm" onClick={reduceStockForCustomer}>Confirm reduction</button>
+          </ModalFooter>
+        </Modal>
+      )}
+
+      {/* Edit item modal (works on mobile + desktop) */}
+      {editItemModal && editForm && canEdit && (
+        <Modal title={`Edit: ${editItemModal.name}`} onClose={()=>{setEditItemModal(null); setEditForm(null)}} size="lg">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="sm:col-span-2"><label className="label">Item name</label><input className="input" value={editForm.name} onChange={e=>setEditForm(f=>({...f,name:e.target.value}))}/></div>
+            <div><label className="label">Category</label>
+              <select className="input" value={editForm.category||''} onChange={e=>setEditForm(f=>({...f,category:e.target.value}))}>
+                <option value="">Select category</option>
+                {componentCategories.map(cat => <option key={cat} value={cat}>{cat}</option>)}
+                {editForm.category && !componentCategories.includes(editForm.category) && <option value={editForm.category}>{editForm.category}</option>}
+              </select>
+            </div>
+            <div><label className="label">Qty</label><input type="number" className="input" value={editForm.qty} onChange={e=>setEditForm(f=>({...f,qty:e.target.value}))}/></div>
+            <div><label className="label">Min qty</label><input type="number" className="input" value={editForm.min_qty} onChange={e=>setEditForm(f=>({...f,min_qty:e.target.value}))}/></div>
+            <div><label className="label">LP ₹ (landing price)</label><input type="number" className="input" value={editForm.landing_price} onChange={e=>setEditForm(f=>({...f,landing_price:e.target.value}))}/></div>
+            <div><label className="label">PP ₹ (purchase price)</label><input type="number" className="input" value={editForm.purchase_price} onChange={e=>setEditForm(f=>({...f,purchase_price:e.target.value}))}/></div>
+            <div><label className="label">SP ₹ (selling price)</label><input type="number" className="input" value={editForm.selling_price} onChange={e=>setEditForm(f=>({...f,selling_price:e.target.value}))}/></div>
+            <div className="sm:col-span-2"><label className="label">Notes</label><input className="input" value={editForm.notes||''} onChange={e=>setEditForm(f=>({...f,notes:e.target.value}))}/></div>
+          </div>
+          <ModalFooter>
+            <button className="btn" onClick={()=>{setEditItemModal(null); setEditForm(null)}}>Cancel</button>
+            <button className="btn-primary rounded-lg px-4 py-1.5 text-sm" onClick={saveEditItem}>Save changes</button>
           </ModalFooter>
         </Modal>
       )}

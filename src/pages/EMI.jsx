@@ -184,41 +184,34 @@ export default function EMI() {
     setLoading(false)
   }
 
-  // Calculate due amounts and track which are paid
+  // Calculate due amounts from the ACTUAL received amount, so editing the amount/received
+  // in a customer's History (which updates service_calls.received_amount) reflects here.
   const getEMIDues = (customer) => {
-    const totalAmount = Number(customer.total_amount) || 0
+    const totalAmount   = Number(customer.total_amount) || 0
     const initialAmount = Number(customer.initial_amount) || 0
-    const pendingAmount = totalAmount - initialAmount
-    const duePerInstallment = Math.ceil(pendingAmount / 3) // Each due is 1/3
+    const received      = Number(customer.received_amount) || 0
+    const financed      = Math.max(0, totalAmount - initialAmount) // amount split into 3 EMIs
+    const duePerInstallment = financed > 0 ? Math.ceil(financed / 3) : 0
+    // installment amounts — the 3rd absorbs any rounding remainder
+    const inst = [duePerInstallment, duePerInstallment, Math.max(0, financed - duePerInstallment * 2)]
+    // amount paid toward EMIs = anything received beyond the initial down payment
+    let paidToward = Math.max(0, received - initialAmount)
 
-    // Track which dues are paid based on payment history
-    const payments = customer.payments || []
-    const paidDues = new Set(payments.map(p => p.due_number))
-
-    // Calculate remaining dues
-    let remainingPending = pendingAmount
-    const dues = {
-      totalAmount,
-      initialAmount,
-      duePerInstallment,
-      paidDues: Array.from(paidDues),
-      unpaidCount: 3 - paidDues.size
+    const paidDues = []
+    const dues = { totalAmount, initialAmount, received, duePerInstallment }
+    for (let i = 0; i < 3; i++) {
+      const amt = inst[i]
+      if (amt > 0 && paidToward >= amt) {
+        paidDues.push(i + 1)
+        paidToward -= amt
+      } else {
+        dues[`due${i + 1}`] = amt // still owed
+      }
     }
-
-    // Set dues only if not paid
-    if (!paidDues.has(1)) {
-      dues.due1 = duePerInstallment
-    }
-    if (!paidDues.has(2)) {
-      dues.due2 = duePerInstallment
-    }
-    if (!paidDues.has(3)) {
-      dues.due3 = duePerInstallment
-    }
-
-    // Calculate actual pending amount (what's still owed)
-    dues.pendingAmount = duePerInstallment * dues.unpaidCount
-
+    dues.paidDues = paidDues
+    dues.unpaidCount = 3 - paidDues.length
+    // Pending is the real remaining balance from the service call (reflects History edits)
+    dues.pendingAmount = Math.max(0, totalAmount - received)
     return dues
   }
 
