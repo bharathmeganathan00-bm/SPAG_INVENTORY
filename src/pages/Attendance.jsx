@@ -44,6 +44,9 @@ export default function Attendance() {
 
   useEffect(() => { loadAll() }, [user])
 
+  // Managers (and anyone who can't scan) only get the History view
+  useEffect(() => { if (user && !canScan) setTab('history') }, [user])
+
   async function loadAll() {
     try {
       const { data: s } = await supabase.from('app_settings').select('value').eq('key', QR_KEY).maybeSingle()
@@ -230,15 +233,17 @@ export default function Attendance() {
           </div>
         </div>
 
-        {/* Tabs */}
-        <div className="flex gap-1 bg-gray-100 p-1 rounded-xl mb-4">
-          <button onClick={() => setTab('mark')}
-            className={`flex-1 py-2 rounded-lg text-sm font-medium transition ${tab === 'mark' ? 'bg-white shadow text-gray-800' : 'text-gray-500'}`}>📍 Mark</button>
-          <button onClick={() => setTab('history')}
-            className={`flex-1 py-2 rounded-lg text-sm font-medium transition ${tab === 'history' ? 'bg-white shadow text-gray-800' : 'text-gray-500'}`}>📜 History</button>
-        </div>
+        {/* Tabs — only people who can scan see the Mark tab; managers see History only */}
+        {canScan && (
+          <div className="flex gap-1 bg-gray-100 p-1 rounded-xl mb-4">
+            <button onClick={() => setTab('mark')}
+              className={`flex-1 py-2 rounded-lg text-sm font-medium transition ${tab === 'mark' ? 'bg-white shadow text-gray-800' : 'text-gray-500'}`}>📍 Mark</button>
+            <button onClick={() => setTab('history')}
+              className={`flex-1 py-2 rounded-lg text-sm font-medium transition ${tab === 'history' ? 'bg-white shadow text-gray-800' : 'text-gray-500'}`}>📜 History</button>
+          </div>
+        )}
 
-        {tab === 'mark' ? (
+        {(tab === 'mark' && canScan) ? (
           <>
             {/* Scan action */}
             <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6 mb-4">

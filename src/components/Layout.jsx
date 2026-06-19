@@ -1,4 +1,4 @@
-import { Outlet, NavLink, useNavigate } from 'react-router-dom'
+import { Outlet, NavLink, useNavigate, useLocation } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { useBusiness } from '../context/BusinessContext'
 import { useEffect, useState } from 'react'
@@ -28,10 +28,16 @@ const NAV = [
   { to:'/attendance-tracker',label:'📊 Attendance',icon:'📈', roles:['admin','manager'] },
 ]
 
+// Pages where the B2C/B2B mode is irrelevant — hide the top-right business badge there.
+const HIDE_BUSINESS_BADGE = new Set([
+  '/leave-permission', '/enquiry', '/zones', '/jobs', '/tracker', '/bagstock',
+])
+
 export default function Layout() {
   const { user, logout } = useAuth()
   const { business, toggle } = useBusiness()
   const navigate = useNavigate()
+  const { pathname } = useLocation()
   const [anaShared, setAnaShared] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
 
@@ -127,7 +133,9 @@ export default function Layout() {
         <div className="md:hidden flex items-center gap-3 px-4 py-3 bg-white border-b border-gray-100">
           <button onClick={() => setMobileOpen(true)} className="text-gray-600 text-xl">☰</button>
           <span className="font-medium text-sm">RO Inventory</span>
-          <span className={`badge ${isB2C?'badge-b2c':'badge-b2b'} ml-auto`}>{isB2C?'B2C':'B2B'}</span>
+          {!HIDE_BUSINESS_BADGE.has(pathname) && (
+            <span className={`badge ${isB2C?'badge-b2c':'badge-b2b'} ml-auto`}>{isB2C?'B2C':'B2B'}</span>
+          )}
         </div>
         <main className="flex-1 p-4 md:p-5 overflow-auto bg-gray-50">
           <Outlet context={{ business, anaShared, setAnaShared }} />
