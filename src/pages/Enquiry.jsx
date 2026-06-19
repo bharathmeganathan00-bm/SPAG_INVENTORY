@@ -99,6 +99,7 @@ export default function Enquiry() {
 
   // --- Cart helpers for the inventory picker ---
   const addItem = (item) => setForm(f => {
+    if ((Number(item.qty) || 0) <= 0) return f // out of stock — cannot be selected
     const exists = f.items.find(i => i.stock_id === item.id)
     if (exists) return { ...f, items: f.items.map(i => i.stock_id === item.id ? { ...i, qty: i.qty + 1 } : i) }
     return { ...f, items: [...f.items, { stock_id: item.id, name: item.name, category: item.category, qty: 1, price: item.selling_price || 0 }] }
@@ -874,22 +875,26 @@ export default function Enquiry() {
                   ) : (
                     modalStock.map(item => {
                       const selected = form.items.some(i => i.stock_id === item.id)
+                      const outOfStock = (Number(item.qty) || 0) <= 0
                       const branchLabel = item.branch === 'head_office' ? '📦 Head Office' : '🏢 Branch 1'
                       return (
                         <button
                           type="button"
                           key={item.id}
-                          onClick={() => addItem(item)}
+                          disabled={outOfStock}
+                          onClick={() => { if (!outOfStock) addItem(item) }}
                           className={`w-full text-left px-3 py-2 flex items-center justify-between gap-2 text-sm transition ${
-                            selected ? 'bg-blue-50' : 'hover:bg-gray-50'
+                            outOfStock ? 'bg-gray-50 opacity-60 cursor-not-allowed' : selected ? 'bg-blue-50' : 'hover:bg-gray-50'
                           }`}
                         >
                           <span className="flex items-center gap-2 min-w-0">
-                            {selected ? <span className="text-blue-600">✓</span> : <span className="text-gray-300">＋</span>}
-                            <span className="font-medium text-gray-800 truncate">{item.name}</span>
+                            {outOfStock ? <span className="text-red-400">⊘</span> : selected ? <span className="text-blue-600">✓</span> : <span className="text-gray-300">＋</span>}
+                            <span className={`font-medium truncate ${outOfStock ? 'text-gray-400' : 'text-gray-800'}`}>{item.name}</span>
                           </span>
-                          <span className="text-xs text-gray-500 whitespace-nowrap">
-                            {branchLabel} · Qty {item.qty} · ₹{item.selling_price}
+                          <span className="text-xs whitespace-nowrap">
+                            {outOfStock
+                              ? <span className="text-red-500 font-medium">{branchLabel} · Out of stock</span>
+                              : <span className="text-gray-500">{branchLabel} · Qty {item.qty} · ₹{item.selling_price}</span>}
                           </span>
                         </button>
                       )

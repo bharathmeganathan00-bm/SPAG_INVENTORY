@@ -4,6 +4,8 @@ import { useAuth } from '../context/AuthContext'
 import { fmtM, fmt12, fmtD } from '../lib/utils'
 import Modal, { ModalFooter } from '../components/Modal'
 import { format, startOfMonth, endOfMonth, getDaysInMonth, getDay, subMonths, addMonths } from 'date-fns'
+import spagImage from '../images/spag-image.png'
+import { buildInvoiceHTML, parseInvoiceItems, ensureInvoiceNo, inrMoney, computeEmiDues, fetchInvoicePayments, buildPaymentBreakdown } from '../lib/invoice'
 
 export default function EMI() {
   const { user } = useAuth()
@@ -18,6 +20,7 @@ export default function EMI() {
   const [historySearch, setHistorySearch] = useState('')
   const [monthDate, setMonthDate] = useState(new Date())
   const [selectedDate, setSelectedDate] = useState(null)
+  const [billBusy, setBillBusy] = useState(null)
 
   useEffect(() => {
     loadData()
@@ -29,7 +32,7 @@ export default function EMI() {
     // Fetch all service calls with pending amounts
     const { data: serviceCalls } = await supabase
       .from('service_calls')
-      .select('id, customer_id, pending_amount, total_amount, received_amount, call_datetime')
+      .select('id, customer_id, pending_amount, total_amount, received_amount, call_datetime, spares_replaced')
       .gt('pending_amount', 0)
       .order('call_datetime', { ascending: false })
     
@@ -169,40 +172,12 @@ export default function EMI() {
 
   // Calculate due amounts from the ACTUAL received amount, so editing the amount/received
   // in a customer's History (which updates service_calls.received_amount) reflects here.
-  const getEMIDues = (customer) => {
-    const totalAmount   = Number(customer.total_amount) || 0
-    const initialAmount = Number(customer.initial_amount) || 0
-    const received      = Number(customer.received_amount) || 0
-    const financed      = Math.max(0, totalAmount - initialAmount)
-    // Number of installments depends on the financed amount:
-    //   < ₹2,000 → 1 due,  ₹2,000–₹4,999 → 2 dues,  ₹5,000+ → 3 dues
-    const n = financed <= 0 ? 0 : financed < 2000 ? 1 : financed < 5000 ? 2 : 3
-    const duePerInstallment = n > 0 ? Math.ceil(financed / n) : 0
-    // installment amounts — the last one absorbs any rounding remainder
-    const inst = Array.from({ length: n }, (_, i) => i < n - 1 ? duePerInstallment : Math.max(0, financed - duePerInstallment * (n - 1)))
-    // amount paid toward EMIs = anything received beyond the initial down payment
-    let paidToward = Math.max(0, received - initialAmount)
-
-    const paidDues = []
-    const dues = { totalAmount, initialAmount, received, duePerInstallment, installments: n }
-    for (let i = 0; i < n; i++) {
-      const amt = inst[i]
-      if (amt <= 0) { paidDues.push(i + 1); continue }
-      const paidForThis = Math.min(paidToward, amt)    // allocate received toward this due
-      paidToward -= paidForThis
-      const remaining = amt - paidForThis
-      if (remaining <= 0) {
-        paidDues.push(i + 1)             // fully paid
-      } else {
-        dues[`due${i + 1}`] = remaining  // remaining still owed (may be a partial amount)
-      }
-    }
-    dues.paidDues = paidDues
-    dues.unpaidCount = n - paidDues.length
-    // Pending is the real remaining balance from the service call (reflects History edits)
-    dues.pendingAmount = Math.max(0, totalAmount - received)
-    return dues
-  }
+  // (Shared logic lives in lib/invoice so the bill breakdown matches exactly.)
+  const getEMIDues = (customer) => computeEmiDues({
+    totalAmount:   customer.total_amount,
+    initialAmount: customer.initial_amount,
+    received:      customer.received_amount,
+  })
 
   // Calculate next due date and days since first payment
   const getPaymentStatus = (customer) => {
@@ -314,6 +289,57 @@ export default function EMI() {
 
     setCollectedModal(null)
     loadData()
+  }
+
+  // Download an EMI bill — same SPAG template as the Customers page, with an
+  // EMI breakdown showing Initial Paid, each Due (paid / remaining) and the
+  // Balance still to pay. Custom partial payments are reflected automatically.
+  async function downloadBill(customer) {
+    if (billBusy) return
+    setBillBusy(customer.id)
+    try {
+      const emi   = getEMIDues(customer)
+      const total = Number(emi.totalAmount) || 0
+      if (total <= 0) { alert('This customer has no amount to bill.'); return }
+      const pending = Number(emi.pendingAmount) || 0
+
+      const items = parseInvoiceItems(customer.service_calls, customer.purifier_model_name || 'RO Purifier System', total)
+
+      // Dated payment breakdown: Initial Paid (purchase date), each Due paid with its
+      // date, dues still to pay, and the balance remaining. Custom amounts included.
+      const purchaseDate = (customer.service_calls || []).map(s => s.call_datetime).filter(Boolean).sort()[0] || null
+      const payments  = await fetchInvoicePayments(supabase, customer)
+      const breakdown = buildPaymentBreakdown({ initialAmount: emi.initialAmount, purchaseDate, payments, pending, dueSchedule: emi.details })
+
+      // Same permanent invoice number as the customer bill
+      const { invNo, invDate, saved } = await ensureInvoiceNo(supabase, customer)
+      if (!customer.invoice_no) {
+        if (saved) {
+          customer.invoice_no = invNo; customer.invoice_date = invDate
+          setCustomers(prev => prev.map(x => x.id === customer.id ? { ...x, invoice_no: invNo, invoice_date: invDate } : x))
+        } else {
+          alert('⚠ The invoice number could not be saved — run the "customers invoice columns" SQL once so each bill keeps a permanent number.\n\nShowing a preview bill for now.')
+        }
+      }
+
+      const dateStr = new Date((invDate || new Date().toISOString().split('T')[0]) + 'T00:00:00')
+        .toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })
+      const html = buildInvoiceHTML({
+        logo:       new URL(spagImage, document.baseURI).href,
+        invNo, dateStr,
+        isPaid:     pending <= 0,
+        custName:   customer.name || '',
+        custAddr:   [customer.address, customer.area].filter(Boolean).join(', '),
+        custMobile: customer.mobile || '',
+        items, total, received: Math.max(0, total - pending), pending,
+        breakdown,
+      })
+      const w = window.open('', '_blank')
+      if (!w) { alert('Please allow pop-ups for this site to download the bill.'); return }
+      w.document.write(html); w.document.close()
+    } finally {
+      setBillBusy(null)
+    }
   }
 
   // Filter and sort
@@ -445,6 +471,7 @@ export default function EMI() {
                 <th className="th">Due 3 (₹)</th>
                 <th className="th">Status</th>
                 <th className="th">Notes</th>
+                <th className="th">Bill</th>
               </tr>
             </thead>
             <tbody>
@@ -500,6 +527,11 @@ export default function EMI() {
                     </td>
                     <td className="td cursor-pointer hover:bg-blue-50 text-xs text-blue-600 font-medium" onClick={() => setNotesModal({customerId: customer.id, customerName: customer.name, noteText: customer.notes || ''})}>
                       {customer.notes ? <span className="line-clamp-1">{customer.notes}</span> : <span className="text-gray-400 italic">Add notes...</span>}
+                    </td>
+                    <td className="td">
+                      <button className="text-xs text-indigo-600 hover:underline whitespace-nowrap disabled:opacity-50" disabled={billBusy===customer.id} onClick={() => downloadBill(customer)}>
+                        {billBusy===customer.id ? '…' : '🧾 Bill'}
+                      </button>
                     </td>
                   </tr>
                 )
@@ -620,6 +652,10 @@ export default function EMI() {
                   <div className="text-xs font-bold text-gray-700 mb-2">Notes</div>
                   <div className="text-xs text-blue-600 font-medium">{customer.notes ? <span>{customer.notes}</span> : <span className="text-gray-400 italic">Add notes...</span>}</div>
                 </div>
+
+                <button className="w-full mt-3 text-sm bg-indigo-50 text-indigo-700 border border-indigo-200 rounded px-3 py-2 hover:bg-indigo-100 font-medium disabled:opacity-50" disabled={billBusy===customer.id} onClick={() => downloadBill(customer)}>
+                  {billBusy===customer.id ? 'Generating…' : '🧾 Download Bill'}
+                </button>
               </div>
             )
           })

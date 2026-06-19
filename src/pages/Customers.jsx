@@ -4,6 +4,8 @@ import { useAuth } from '../context/AuthContext'
 import { useBusiness } from '../context/BusinessContext'
 import { fmt12, fmtD, fmtM, logAction } from '../lib/utils'
 import Modal, { ModalFooter } from '../components/Modal'
+import spagImage from '../images/spag-image.png'
+import { buildInvoiceHTML, parseInvoiceItems, ensureInvoiceNo, computeEmiDues, fetchInvoicePayments, buildPaymentBreakdown } from '../lib/invoice'
 
 const STATUS_COLORS = {
   pending:   'badge-warn',
@@ -442,6 +444,60 @@ export default function Customers() {
       category: 'customer', description: `Customer deleted: ${name}`
     })
     load()
+  }
+
+  // ---- Download / print a bill (invoice) for a customer -------------------
+  // Invoice number is assigned ONCE and stored on the customer, then reused on
+  // every re-download so the bill id never changes / re-generates.
+  const [billBusy, setBillBusy] = useState(null)
+  async function downloadBill(customer) {
+    if (billBusy) return
+    setBillBusy(customer.id)
+    try {
+      const svcs    = customer.service_calls || []
+      const total   = svcs.reduce((a,s)=>a+Number(s.total_amount||0),0)
+      if (total <= 0) { alert('This customer has no purchase amount to bill.'); return }
+      const pending = svcs.reduce((a,s)=>a+Number(s.pending_amount||0),0)
+      const received = Math.max(0, total - pending)
+
+      const fallback = (customer.cabinet_names && customer.cabinet_names[0]) || customer.purifier_model_name || 'RO Purifier System'
+      const items = parseInvoiceItems(svcs, fallback, total)
+
+      // Dated payment breakdown: Initial Paid (purchase date), each Due paid with
+      // its date, dues still to pay, and the balance remaining.
+      const dues = computeEmiDues({ totalAmount: total, initialAmount: customer.initial_amount, received })
+      const purchaseDate = svcs.map(s=>s.call_datetime).filter(Boolean).sort()[0] || null
+      const payments = await fetchInvoicePayments(supabase, customer)
+      const breakdown = buildPaymentBreakdown({ initialAmount: dues.initialAmount, purchaseDate, payments, pending, dueSchedule: dues.details })
+
+      // Assign the invoice number once, then persist + reuse
+      const { invNo, invDate, saved } = await ensureInvoiceNo(supabase, customer)
+      if (!customer.invoice_no) {
+        if (saved) {
+          customer.invoice_no = invNo; customer.invoice_date = invDate
+          setCustomers(prev => prev.map(x => x.id===customer.id ? { ...x, invoice_no: invNo, invoice_date: invDate } : x))
+        } else {
+          alert('⚠ The invoice number could not be saved — run the "customers invoice columns" SQL once so each bill keeps a permanent number.\n\nShowing a preview bill for now.')
+        }
+      }
+
+      const dateStr = new Date((invDate || new Date().toISOString().split('T')[0]) + 'T00:00:00')
+        .toLocaleDateString('en-IN', { day:'numeric', month:'long', year:'numeric' })
+      const html = buildInvoiceHTML({
+        logo:       new URL(spagImage, document.baseURI).href,
+        invNo, dateStr,
+        isPaid:     pending <= 0,
+        custName:   customer.name || '',
+        custAddr:   [customer.address, customer.area].filter(Boolean).join(', '),
+        custMobile: customer.mobile || '',
+        items, total, received, pending, breakdown,
+      })
+      const w = window.open('', '_blank')
+      if (!w) { alert('Please allow pop-ups for this site to download the bill.'); return }
+      w.document.write(html); w.document.close()
+    } finally {
+      setBillBusy(null)
+    }
   }
 
   // Change customer status (pending / completed / rejected)
@@ -1117,6 +1173,9 @@ export default function Customers() {
                   <td className="td">
                     <div className="flex gap-1 flex-wrap">
                       <button className="text-blue-500 hover:underline text-xs" onClick={()=>openProfile(c.id)}>History</button>
+                      <button className="text-xs text-indigo-600 hover:underline disabled:opacity-50" disabled={billBusy===c.id} onClick={()=>downloadBill(c)}>
+                        {billBusy===c.id ? '…' : '🧾 Bill'}
+                      </button>
                       {canEdit && (
                         <>
                           <button className="text-xs text-gray-400 hover:text-gray-700 hover:underline"
@@ -1215,6 +1274,9 @@ export default function Customers() {
                 {/* Action buttons */}
                 <div className="flex gap-2 flex-wrap pt-3 border-t border-gray-200">
                   <button className="text-xs bg-blue-50 text-blue-700 border border-blue-200 rounded px-3 py-1.5 hover:bg-blue-100 font-medium" onClick={()=>openProfile(c.id)}>History</button>
+                  <button className="text-xs bg-indigo-50 text-indigo-700 border border-indigo-200 rounded px-3 py-1.5 hover:bg-indigo-100 font-medium disabled:opacity-50" disabled={billBusy===c.id} onClick={()=>downloadBill(c)}>
+                    {billBusy===c.id ? 'Generating…' : '🧾 Download Bill'}
+                  </button>
                   {canEdit && (
                     <>
                       <button className="text-xs bg-gray-50 text-gray-700 border border-gray-200 rounded px-3 py-1.5 hover:bg-gray-100" onClick={()=>setStatusModal({id:c.id,status:c.status,note:'',name:c.name})}>Status</button>
