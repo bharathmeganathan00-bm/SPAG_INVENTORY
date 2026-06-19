@@ -19,7 +19,7 @@ export default function Customers() {
   const { user } = useAuth()
   const { inventoryLocation, setInventoryLocation } = useBusiness()
   const [activeTab, setActiveTab] = useState('b2c')
-  const [branchFilter, setBranchFilter] = useState('branch_1') // 'head_office', 'branch_1', or 'all'
+  const [branchFilter, setBranchFilter] = useState('all') // 'head_office', 'branch_1', or 'all'
   const [customers, setCustomers] = useState([])
   const [spareItems, setSpareItems] = useState([])
   const [allLocationsStock, setAllLocationsStock] = useState([])
