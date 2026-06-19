@@ -67,6 +67,8 @@ const buildDeltas = (oldMap, newMap) => {
 const BLANK_FORM = {
   customer_name: '',
   customer_mobile: '',
+  customer_area: '',        // optional
+  customer_address: '',     // optional
   wants_to_buy: true,       // true = buying a spare/cabinet now, false = lead only
   category: 'spare',        // 'spare' | 'cabinet' — which inventory list to show
   items: [],                // [{ stock_id, name, category, qty, price }]
@@ -115,6 +117,8 @@ export default function Enquiry() {
     setForm({
       customer_name: e.customer_name || '',
       customer_mobile: e.customer_mobile || '',
+      customer_area: e.customer_area || '',
+      customer_address: e.customer_address || '',
       wants_to_buy: items.length > 0 || !!e.stock_id,
       category: 'spare',
       items,
@@ -283,6 +287,70 @@ export default function Enquiry() {
     ? e.items
     : (e.stock_id ? [{ stock_id: e.stock_id, qty: 1 }] : [])
 
+  // A Model (cabinet) purchase enquiry also becomes a real Customer record so it
+  // shows up on the Customers page. Spare / plain enquiries never create a customer.
+  // Stock is NOT deducted here — the enquiry itself already reserves it.
+  async function createCustomerFromModelEnquiry(items) {
+    const total = parseFloat(form.spare_amount) || 0
+    const branch = items[0]?.branch || inventoryLocation || 'branch_1'
+    const productList = items.map(i => i.qty > 1 ? `${i.name} (x${i.qty})` : i.name).join(', ')
+    const today = new Date().toISOString().split('T')[0]
+
+    // Reuse an existing B2C customer with the same mobile instead of duplicating
+    let custId = null, isNew = false
+    const { data: existing } = await supabase.from('customers')
+      .select('id').eq('business_type', 'b2c').eq('mobile', form.customer_mobile).limit(1)
+    if (existing && existing.length) {
+      custId = existing[0].id
+    } else {
+      const { data: created, error } = await supabase.from('customers').insert({
+        name: form.customer_name,
+        mobile: form.customer_mobile,
+        address: form.customer_address || '',
+        area: form.customer_area || '',
+        business_type: 'b2c',
+        source: form.source || 'walk_in',
+        status: 'pending',
+        since: today,
+        type: 'installation',
+        total_amount: total,
+        initial_amount: 0,
+        purifier_model_id: items[0]?.stock_id || null,
+        branch,
+      }).select()
+      if (error) { console.warn('Could not create customer from enquiry:', error.message); return null }
+      custId = created?.[0]?.id
+      isNew = true
+    }
+    if (!custId) return null
+
+    // Record the model purchase as a service call (feeds Customers + EMI + Bill)
+    await supabase.from('service_calls').insert({
+      customer_id: custId,
+      call_datetime: new Date().toISOString(),
+      total_amount: total,
+      received_amount: 0,
+      pending_amount: total,
+      status: total > 0 ? 'pending' : 'complete',
+      payment_mode: 'CASH',
+      spares_replaced: `Installation: ${productList}`,
+      branch,
+    })
+
+    // Link each model unit as a purifier
+    for (const it of items) {
+      const { error: pe } = await supabase.from('purifiers').insert({
+        customer_id: custId,
+        model: it.stock_id,
+        serial_no: `SN-${Date.now()}-${Math.floor(Math.random()*1000)}`,
+        installed_date: today,
+        status: 'active',
+      })
+      if (pe) console.warn('purifier insert:', pe.message)
+    }
+    return isNew ? 'created' : 'linked'
+  }
+
   async function handleSaveEnquiry() {
     if (!form.customer_name || !form.customer_mobile) {
       alert('Please fill in customer name and phone number')
@@ -307,6 +375,8 @@ export default function Enquiry() {
       phone: form.customer_mobile,
       customer_name: form.customer_name,
       customer_mobile: form.customer_mobile,
+      customer_area: form.customer_area || null,
+      customer_address: form.customer_address || null,
       inquiry_type: form.inquiry_type,
       source: form.source,
       status: form.status,
@@ -319,22 +389,37 @@ export default function Enquiry() {
       notes: '',
     }
 
-    if (editingId) {
-      const { error } = await supabase.from('call_enquiries').update(payload).eq('id', editingId)
-      if (error) { console.error('Error updating enquiry:', error); alert('Failed to update enquiry: ' + error.message); return }
-    } else {
-      payload.created_at = new Date().toISOString()
-      const { error } = await supabase.from('call_enquiries').insert([payload])
-      if (error) { console.error('Error adding enquiry:', error); alert('Failed to save enquiry: ' + error.message); return }
+    // Save. If the optional address/area columns haven't been added yet,
+    // gracefully retry without them so enquiries still save.
+    const doSave = (p) => editingId
+      ? supabase.from('call_enquiries').update(p).eq('id', editingId)
+      : supabase.from('call_enquiries').insert([{ ...p, created_at: new Date().toISOString() }])
+
+    let { error } = await doSave(payload)
+    if (error && /customer_a(rea|ddress)|column/i.test(error.message || '')) {
+      const { customer_area, customer_address, ...rest } = payload
+      ;({ error } = await doSave(rest))
     }
+    if (error) { console.error('Error saving enquiry:', error); alert(`Failed to ${editingId ? 'update' : 'save'} enquiry: ` + error.message); return }
 
     if (deltas.length) await applyStockDelta(deltas, form.customer_name)
+
+    // Model purchase → also store as a Customer (only on new enquiries, not edits)
+    let customerResult = null
+    if (!editingId && buying && form.category === 'cabinet' && items.length) {
+      customerResult = await createCustomerFromModelEnquiry(items)
+    }
 
     await logAction(user, 'enquiry', `${editingId ? 'Enquiry edited' : 'New enquiry added'} for ${form.customer_name}`)
     resetForm()
     setAddModal(false)
     await loadEnquiries()
-    alert(editingId ? 'Enquiry updated' : 'Enquiry added')
+    alert(
+      editingId ? 'Enquiry updated'
+      : customerResult === 'created' ? 'Enquiry added & customer created on the Customers page'
+      : customerResult === 'linked'  ? 'Enquiry added & model added to the existing customer'
+      : 'Enquiry added'
+    )
   }
 
   async function handleUpdateEnquiry(enquiry, updates) {
@@ -797,6 +882,22 @@ export default function Enquiry() {
             onChange={(e) => setForm({ ...form, customer_mobile: e.target.value })}
             className="input"
           />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <input
+              type="text"
+              placeholder="Area (optional)"
+              value={form.customer_area}
+              onChange={(e) => setForm({ ...form, customer_area: e.target.value })}
+              className="input"
+            />
+            <input
+              type="text"
+              placeholder="Address (optional)"
+              value={form.customer_address}
+              onChange={(e) => setForm({ ...form, customer_address: e.target.value })}
+              className="input"
+            />
+          </div>
 
           {/* Wants to buy toggle */}
           <div>
