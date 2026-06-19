@@ -78,16 +78,22 @@ export default function Attendance() {
   useEffect(() => {
     if (!scanning || !videoRef.current || !canvasRef.current) return
     const video = videoRef.current, canvas = canvasRef.current, ctx = canvas.getContext('2d', { willReadFrequently: true })
+    const SCAN_MAX = 480 // process at most 480px on the long edge — much faster than full HD frames
     let raf
     const tick = () => {
       if (busyRef.current) return // already handling a scan — stop the loop
-      if (video.readyState === video.HAVE_ENOUGH_DATA) {
-        canvas.width = video.videoWidth
-        canvas.height = video.videoHeight
-        ctx.drawImage(video, 0, 0, canvas.width, canvas.height)
-        const img = ctx.getImageData(0, 0, canvas.width, canvas.height)
-        const code = jsQR(img.data, canvas.width, canvas.height)
-        if (code) { busyRef.current = true; handleScan(code.data); return }
+      const vw = video.videoWidth, vh = video.videoHeight
+      if (video.readyState === video.HAVE_ENOUGH_DATA && vw && vh) {
+        // Downscale the frame so jsQR scans far fewer pixels (faster detection)
+        const scale = Math.min(1, SCAN_MAX / Math.max(vw, vh))
+        const cw = Math.round(vw * scale), ch = Math.round(vh * scale)
+        if (canvas.width !== cw) canvas.width = cw
+        if (canvas.height !== ch) canvas.height = ch
+        ctx.drawImage(video, 0, 0, cw, ch)
+        const img = ctx.getImageData(0, 0, cw, ch)
+        // dontInvert: the official QR is dark-on-light, so skip the inverted pass (2x faster)
+        const code = jsQR(img.data, cw, ch, { inversionAttempts: 'dontInvert' })
+        if (code && code.data) { busyRef.current = true; handleScan(code.data); return }
       }
       raf = requestAnimationFrame(tick)
     }

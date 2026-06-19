@@ -309,7 +309,9 @@ export default function Enquiry() {
         address: form.customer_address || '',
         area: form.customer_area || '',
         business_type: 'b2c',
-        source: form.source || 'walk_in',
+        // customers.source has a CHECK constraint (online/offline) — map the
+        // enquiry source to an allowed value so the insert never silently fails.
+        source: form.source === 'online' ? 'online' : 'offline',
         status: 'pending',
         since: today,
         type: 'installation',
