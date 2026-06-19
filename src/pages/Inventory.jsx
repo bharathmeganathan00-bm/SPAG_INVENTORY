@@ -5,6 +5,30 @@ import { useBusiness } from '../context/BusinessContext'
 import { fmt12, fmtM, logAction } from '../lib/utils'
 import Modal, { ModalFooter } from '../components/Modal'
 
+// Read an image file and return a small compressed JPEG data URL (kept tiny so it
+// fits in the stock.image_url text column without a storage bucket).
+function fileToCompressedDataUrl(file, maxDim = 320, quality = 0.6) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onerror = reject
+    reader.onload = e => {
+      const img = new Image()
+      img.onerror = reject
+      img.onload = () => {
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height))
+        const w = Math.max(1, Math.round(img.width * scale))
+        const h = Math.max(1, Math.round(img.height * scale))
+        const canvas = document.createElement('canvas')
+        canvas.width = w; canvas.height = h
+        canvas.getContext('2d').drawImage(img, 0, 0, w, h)
+        resolve(canvas.toDataURL('image/jpeg', quality))
+      }
+      img.src = e.target.result
+    }
+    reader.readAsDataURL(file)
+  })
+}
+
 export default function Inventory() {
   const { user }          = useAuth()
   const { business, setBusiness, inventoryLocation, setInventoryLocation } = useBusiness()
@@ -20,7 +44,7 @@ export default function Inventory() {
   const cellRef = useRef(null)
   const isMgr   = user.role === 'manager'
   const isAdmin = user.role === 'admin'
-  const [form, setForm] = useState({ name:'', category:'', qty:0, min_qty:5, landing_price:0, purchase_price:0, selling_price:0, notes:'' })
+  const [form, setForm] = useState({ name:'', category:'', qty:0, min_qty:5, landing_price:0, purchase_price:0, selling_price:0, notes:'', image_url:'' })
   const [customCategory, setCustomCategory] = useState('')
   const [rcvQty, setRcvQty] = useState(1)
   const [rcvNote, setRcvNote] = useState('')
@@ -74,9 +98,16 @@ export default function Inventory() {
   async function addItem() {
     const finalCategory = form.category === 'Other' ? customCategory : form.category
     const locationLabel = inventoryLocation === 'head_office' ? 'HEAD OFFICE' : 'BRANCH 1'
-    await supabase.from('stock').insert({ ...form, category: finalCategory, business, branch: inventoryLocation, last_updated_by: user.name, last_updated_at: new Date().toISOString() })
+    const row = { ...form, category: finalCategory, business, branch: inventoryLocation, last_updated_by: user.name, last_updated_at: new Date().toISOString() }
+    // If the image_url column hasn't been added yet, retry without it so adding still works
+    let { error } = await supabase.from('stock').insert(row)
+    if (error && /image_url|column/i.test(error.message || '')) {
+      const { image_url, ...noImg } = row
+      ;({ error } = await supabase.from('stock').insert(noImg))
+    }
+    if (error) { alert('Could not add item: ' + error.message); return }
     await logAction(user, 'stock', `New item added [${business.toUpperCase()}] [${locationLabel}]: ${form.name}`, inventoryLocation)
-    setAddModal(false); setForm({ name:'', category:'', qty:0, min_qty:5, landing_price:0, purchase_price:0, selling_price:0, notes:'' }); setCustomCategory(''); load()
+    setAddModal(false); setForm({ name:'', category:'', qty:0, min_qty:5, landing_price:0, purchase_price:0, selling_price:0, notes:'', image_url:'' }); setCustomCategory(''); load()
   }
 
   async function deleteItem(id, name) {
@@ -143,10 +174,16 @@ export default function Inventory() {
       purchase_price: Number(editForm.purchase_price) || 0,
       selling_price: Number(editForm.selling_price) || 0,
       notes: editForm.notes || '',
+      image_url: editForm.image_url || '',
       last_updated_by: user.name,
       last_updated_at: new Date().toISOString(),
     }
-    await supabase.from('stock').update(upd).eq('id', editItemModal.id)
+    let { error } = await supabase.from('stock').update(upd).eq('id', editItemModal.id)
+    if (error && /image_url|column/i.test(error.message || '')) {
+      const { image_url, ...noImg } = upd
+      ;({ error } = await supabase.from('stock').update(noImg).eq('id', editItemModal.id))
+    }
+    if (error) { alert('Could not save: ' + error.message); return }
     await logAction(user, 'stock', `${editForm.name} edited [${business.toUpperCase()}]`, inventoryLocation)
     setEditItemModal(null); setEditForm(null); load()
   }
@@ -288,6 +325,7 @@ export default function Inventory() {
                 <th className="th">#</th>
                 <th className="th">Item name</th>
                 <th className="th">Category</th>
+                <th className="th">Image</th>
                 <th className="th">Qty</th>
                 <th className="th">Min qty</th>
                 {/* PP SP: for manager and admin */}
@@ -312,6 +350,18 @@ export default function Inventory() {
                     </td>
                     <td className="td min-w-[100px]">
                       <EditableCell item={s} field="category" canEdit={canEdit}/>
+                    </td>
+                    <td className="td">
+                      {s.image_url ? (
+                        <img src={s.image_url} alt={s.name}
+                          onClick={()=>canEdit && openEdit(s)}
+                          title={canEdit ? 'Click to view / change image' : ''}
+                          className={`w-10 h-10 object-cover rounded border ${canEdit ? 'cursor-pointer hover:ring-2 hover:ring-blue-300' : ''}`} />
+                      ) : canEdit ? (
+                        <button onClick={()=>openEdit(s)} className="w-10 h-10 rounded border border-dashed border-gray-300 text-gray-400 text-lg hover:bg-gray-50" title="Add image">＋</button>
+                      ) : (
+                        <span className="text-gray-300 text-xs">—</span>
+                      )}
                     </td>
                     <td className="td text-center font-medium">
                       <EditableCell item={s} field="qty" type="number" canEdit={canEdit}/>
@@ -348,8 +398,6 @@ export default function Inventory() {
                     <td className="td whitespace-nowrap">
                       <div className="flex gap-1">
                         {canEdit && <button className="btn btn-sm" onClick={()=>setReceive({id:s.id,name:s.name})}>+Recv</button>}
-                        {canEdit && <button className="btn btn-sm" onClick={()=>setUseModal({id:s.id,name:s.name})} disabled={s.qty===0}>Use</button>}
-                        {canEdit && <button className="btn btn-sm bg-blue-50 text-blue-600 border-blue-200 hover:bg-blue-100" onClick={()=>{setReduceCustomer({id:s.id,name:s.name}); setCustQty(1); setCustName(''); setCustNote('')}} disabled={s.qty===0}>📦Cust</button>}
                         {canEdit && <button className="btn btn-sm text-red-500 border-red-200" onClick={()=>deleteItem(s.id,s.name)}>Del</button>}
                       </div>
                     </td>
@@ -374,9 +422,12 @@ export default function Inventory() {
               <div key={s.id} className={`${isB2C?'bg-blue-50':'bg-emerald-50'} rounded-xl p-4 border ${isB2C?'border-blue-200':'border-emerald-200'}`}>
                 {/* Item name + status */}
                 <div className="flex items-start justify-between gap-2 mb-3">
-                  <div className="min-w-0">
-                    <h3 className="font-semibold text-gray-900 text-base leading-tight break-words">{s.name}</h3>
-                    <p className="text-sm text-gray-500 mt-0.5">{s.category||'—'}</p>
+                  <div className="flex items-start gap-3 min-w-0">
+                    {s.image_url && <img src={s.image_url} alt={s.name} className="w-12 h-12 object-cover rounded-lg border flex-shrink-0" />}
+                    <div className="min-w-0">
+                      <h3 className="font-semibold text-gray-900 text-base leading-tight break-words">{s.name}</h3>
+                      <p className="text-sm text-gray-500 mt-0.5">{s.category||'—'}</p>
+                    </div>
                   </div>
                   <span className={`text-xs font-semibold px-2.5 py-1 rounded-full ${badgeColor} whitespace-nowrap`}>{lbl}</span>
                 </div>
@@ -412,8 +463,6 @@ export default function Inventory() {
                 {canEdit ? (
                   <div className="grid grid-cols-2 gap-2">
                     <button className="text-sm bg-green-600 text-white rounded-lg py-2.5 font-medium active:scale-95 transition" onClick={()=>setReceive({id:s.id,name:s.name})}>+ Receive</button>
-                    <button className="text-sm bg-orange-500 text-white rounded-lg py-2.5 font-medium active:scale-95 transition disabled:opacity-40" onClick={()=>setUseModal({id:s.id,name:s.name})} disabled={s.qty===0}>Use</button>
-                    <button className="text-sm bg-blue-600 text-white rounded-lg py-2.5 font-medium active:scale-95 transition disabled:opacity-40" onClick={()=>{setReduceCustomer({id:s.id,name:s.name}); setCustQty(1); setCustName(''); setCustNote('')}} disabled={s.qty===0}>📦 Sell</button>
                     <button className="text-sm bg-white text-gray-700 border border-gray-300 rounded-lg py-2.5 font-medium active:scale-95 transition" onClick={()=>openEdit(s)}>✏️ Edit</button>
                     <button className="text-sm bg-red-50 text-red-700 border border-red-200 rounded-lg py-2.5 font-medium active:scale-95 transition col-span-2" onClick={()=>deleteItem(s.id, s.name)}>Delete</button>
                   </div>
@@ -428,7 +477,7 @@ export default function Inventory() {
 
       {/* Add item modal — manager and admin */}
       {addModal && canEdit && (
-        <Modal title={`Add new ${business.toUpperCase()} item [${isHeadOffice ? 'Head Office' : 'Branch 1'}]`} onClose={()=>{setAddModal(false); setForm({ name:'', category:'', qty:0, min_qty:5, landing_price:0, purchase_price:0, selling_price:0, notes:'' }); setCustomCategory('')}} size="lg">
+        <Modal title={`Add new ${business.toUpperCase()} item [${isHeadOffice ? 'Head Office' : 'Branch 1'}]`} onClose={()=>{setAddModal(false); setForm({ name:'', category:'', qty:0, min_qty:5, landing_price:0, purchase_price:0, selling_price:0, notes:'', image_url:'' }); setCustomCategory('')}} size="lg">
           <div className="grid grid-cols-2 gap-3">
             <div className="col-span-2"><label className="label">Item name</label><input className="input" value={form.name} onChange={e=>setForm(f=>({...f,name:e.target.value}))}/></div>
             <div><label className="label">Category</label>
@@ -445,6 +494,20 @@ export default function Inventory() {
             <div><label className="label">PP ₹ (purchase price)</label><input type="number" className="input" value={form.purchase_price} onChange={e=>setForm(f=>({...f,purchase_price:e.target.value}))}/></div>
             <div><label className="label">SP ₹ (selling price)</label><input type="number" className="input" value={form.selling_price} onChange={e=>setForm(f=>({...f,selling_price:e.target.value}))}/></div>
             <div className="col-span-2"><label className="label">Notes</label><input className="input" value={form.notes} onChange={e=>setForm(f=>({...f,notes:e.target.value}))}/></div>
+            <div className="col-span-2">
+              <label className="label">Product Image (optional)</label>
+              <input type="file" accept="image/*" className="input" onChange={async e=>{
+                const file = e.target.files?.[0]; if(!file) return
+                try { const url = await fileToCompressedDataUrl(file); setForm(f=>({...f,image_url:url})) }
+                catch { alert('Could not read that image.') }
+              }}/>
+              {form.image_url && (
+                <div className="mt-2 flex items-center gap-3">
+                  <img src={form.image_url} alt="preview" className="w-20 h-20 object-cover rounded-lg border"/>
+                  <button type="button" className="text-xs text-red-500 hover:underline" onClick={()=>setForm(f=>({...f,image_url:''}))}>Remove</button>
+                </div>
+              )}
+            </div>
           </div>
           <ModalFooter>
             <button className="btn" onClick={()=>setAddModal(false)}>Cancel</button>
@@ -516,6 +579,24 @@ export default function Inventory() {
             <div><label className="label">PP ₹ (purchase price)</label><input type="number" className="input" value={editForm.purchase_price} onChange={e=>setEditForm(f=>({...f,purchase_price:e.target.value}))}/></div>
             <div><label className="label">SP ₹ (selling price)</label><input type="number" className="input" value={editForm.selling_price} onChange={e=>setEditForm(f=>({...f,selling_price:e.target.value}))}/></div>
             <div className="sm:col-span-2"><label className="label">Notes</label><input className="input" value={editForm.notes||''} onChange={e=>setEditForm(f=>({...f,notes:e.target.value}))}/></div>
+            <div className="sm:col-span-2">
+              <label className="label">Product Image (optional)</label>
+              {editForm.image_url && (
+                <div className="mb-2 flex items-center gap-3">
+                  <img src={editForm.image_url} alt="current" className="w-24 h-24 object-cover rounded-lg border"/>
+                  <div className="text-xs text-gray-500">
+                    <div className="font-medium text-gray-700 mb-1">Current image</div>
+                    <button type="button" className="text-red-500 hover:underline" onClick={()=>setEditForm(f=>({...f,image_url:''}))}>Remove</button>
+                  </div>
+                </div>
+              )}
+              <input type="file" accept="image/*" className="input" onChange={async e=>{
+                const file = e.target.files?.[0]; if(!file) return
+                try { const url = await fileToCompressedDataUrl(file); setEditForm(f=>({...f,image_url:url})) }
+                catch { alert('Could not read that image.') }
+              }}/>
+              <p className="text-xs text-gray-400 mt-1">{editForm.image_url ? 'Choose a file to replace the image above.' : 'Choose a file to add an image.'}</p>
+            </div>
           </div>
           <ModalFooter>
             <button className="btn" onClick={()=>{setEditItemModal(null); setEditForm(null)}}>Cancel</button>
