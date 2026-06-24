@@ -5,7 +5,7 @@ import { fmtM, fmt12, fmtD } from '../lib/utils'
 import Modal, { ModalFooter } from '../components/Modal'
 import { format, startOfMonth, endOfMonth, getDaysInMonth, getDay, subMonths, addMonths } from 'date-fns'
 import spagImage from '../images/spag-image.png'
-import { buildInvoiceHTML, parseInvoiceItems, ensureInvoiceNo, inrMoney, computeEmiDues, fetchInvoicePayments, buildPaymentBreakdown } from '../lib/invoice'
+import { buildInvoiceHTML, ensureInvoiceNo, inrMoney, computeEmiDues, fetchInvoicePayments, buildPaymentBreakdown, resolveCabinetName } from '../lib/invoice'
 
 export default function EMI() {
   const { user } = useAuth()
@@ -303,7 +303,9 @@ export default function EMI() {
       if (total <= 0) { alert('This customer has no amount to bill.'); return }
       const pending = Number(emi.pendingAmount) || 0
 
-      const items = parseInvoiceItems(customer.service_calls, customer.purifier_model_name || 'RO Purifier System', total)
+      // Bill shows ONLY the cabinet/model name + the full rate (no spares, no qty)
+      const cabinetName = resolveCabinetName(customer)
+      const items = [{ name: cabinetName, qty: 1, unit: total, amount: total }]
 
       // Dated payment breakdown: Initial Paid (purchase date), each Due paid with its
       // date, dues still to pay, and the balance remaining. Custom amounts included.
@@ -331,6 +333,7 @@ export default function EMI() {
         custName:   customer.name || '',
         custAddr:   [customer.address, customer.area].filter(Boolean).join(', '),
         custMobile: customer.mobile || '',
+        custGst:    customer.gst_number || '',
         items, total, received: Math.max(0, total - pending), pending,
         breakdown,
       })

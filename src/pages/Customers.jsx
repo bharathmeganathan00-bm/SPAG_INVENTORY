@@ -5,7 +5,7 @@ import { useBusiness } from '../context/BusinessContext'
 import { fmt12, fmtD, fmtM, logAction } from '../lib/utils'
 import Modal, { ModalFooter } from '../components/Modal'
 import spagImage from '../images/spag-image.png'
-import { buildInvoiceHTML, parseInvoiceItems, ensureInvoiceNo, computeEmiDues, fetchInvoicePayments, buildPaymentBreakdown } from '../lib/invoice'
+import { buildInvoiceHTML, ensureInvoiceNo, computeEmiDues, fetchInvoicePayments, buildPaymentBreakdown, resolveCabinetName } from '../lib/invoice'
 
 const STATUS_COLORS = {
   pending:   'badge-warn',
@@ -48,7 +48,7 @@ export default function Customers() {
   const [categorySearch, setCategorySearch] = useState('')
   const [selectedSpares, setSelectedSpares] = useState([])
   const [serviceSparesSelection, setServiceSparesSelection] = useState([]) // For service call spare selection
-  const [form, setForm]           = useState({ name:'', mobile:'', address:'', area:'', customer_id:'', business_type:'b2c', source:'offline', since: new Date().toISOString().split('T')[0], mention:'', total_amount:'', initial_amount:'', pending_amount:'', purifier_model_id:'', type:'installation', branch: branchFilter === 'all' ? 'branch_1' : branchFilter })
+  const [form, setForm]           = useState({ name:'', mobile:'', address:'', area:'', customer_id:'', business_type:'b2c', source:'offline', since: new Date().toISOString().split('T')[0], mention:'', gst_number:'', total_amount:'', initial_amount:'', pending_amount:'', purifier_model_id:'', type:'installation', branch: branchFilter === 'all' ? 'branch_1' : branchFilter })
   const [filterType, setFilterType] = useState('all')
   
   const canEdit     = user.role === 'admin' || user.role === 'manager'
@@ -220,23 +220,30 @@ export default function Customers() {
       const totalAmount = Number(form.total_amount) || 0
       const pendingAmt = totalAmount - initialAmt
       
-      const { data: newCustArray, error: insertError } = await supabase.from('customers').insert({ 
-        name: form.name, 
-        mobile: form.mobile, 
-        address: form.address, 
+      const custRow = {
+        name: form.name,
+        mobile: form.mobile,
+        address: form.address,
         area: form.area,
         customer_id: form.customer_id || null,
-        business_type: activeTab, 
-        source: form.source || 'offline', 
-        status:'pending', 
+        business_type: activeTab,
+        source: form.source || 'offline',
+        status:'pending',
         since: form.since,
         type: formType,
+        gst_number: form.gst_number || null,
         total_amount: totalAmount,
         initial_amount: initialAmt,
         purifier_model_id: form.purifier_model_id || null,
         branch: form.branch || inventoryLocation
-      }).select()
-      
+      }
+      let { data: newCustArray, error: insertError } = await supabase.from('customers').insert(custRow).select()
+      // If the gst_number column hasn't been added yet, retry without it
+      if (insertError && /gst_number|column/i.test(insertError.message || '')) {
+        const { gst_number, ...noGst } = custRow
+        ;({ data: newCustArray, error: insertError } = await supabase.from('customers').insert(noGst).select())
+      }
+
       if (insertError) {
         alert('Error adding customer: ' + insertError.message)
         console.error('Insert error:', insertError)
@@ -375,7 +382,7 @@ export default function Customers() {
       setSelectedCategory('')
       setCategorySearch('')
       setSelectedSpares([])
-      setForm({ name:'', mobile:'', address:'', area:'', customer_id:'', business_type:activeTab, source:'offline', since: new Date().toISOString().split('T')[0], mention:'', total_amount:'', initial_amount:'', pending_amount:'', type:'installation', branch: branchFilter === 'all' ? 'branch_1' : branchFilter })
+      setForm({ name:'', mobile:'', address:'', area:'', customer_id:'', business_type:activeTab, source:'offline', since: new Date().toISOString().split('T')[0], mention:'', gst_number:'', total_amount:'', initial_amount:'', pending_amount:'', type:'installation', branch: branchFilter === 'all' ? 'branch_1' : branchFilter })
       alert(`Customer "${form.name}" added successfully!`)
       load()
     } catch (err) {
@@ -394,8 +401,13 @@ export default function Customers() {
       if (total_amount !== undefined && total_amount !== '' && total_amount !== null) updates.total_amount = Number(total_amount) || 0
       if (initial_amount !== undefined && initial_amount !== '' && initial_amount !== null) updates.initial_amount = Number(initial_amount) || 0
 
-      const { error: updateError } = await supabase.from('customers').update(updates).eq('id', id)
-      
+      let { error: updateError } = await supabase.from('customers').update(updates).eq('id', id)
+      // If the gst_number column hasn't been added yet, retry without it
+      if (updateError && /gst_number|column/i.test(updateError.message || '')) {
+        const { gst_number, ...noGst } = updates
+        ;({ error: updateError } = await supabase.from('customers').update(noGst).eq('id', id))
+      }
+
       if (updateError) {
         // Check if it's a unique constraint error for customer_id
         if (updateError.message.includes('customer_id') || updateError.message.includes('unique constraint')) {
@@ -460,8 +472,9 @@ export default function Customers() {
       const pending = svcs.reduce((a,s)=>a+Number(s.pending_amount||0),0)
       const received = Math.max(0, total - pending)
 
-      const fallback = (customer.cabinet_names && customer.cabinet_names[0]) || customer.purifier_model_name || 'RO Purifier System'
-      const items = parseInvoiceItems(svcs, fallback, total)
+      // Bill shows ONLY the cabinet/model name + the full rate (no spares, no qty)
+      const cabinetName = resolveCabinetName(customer)
+      const items = [{ name: cabinetName, qty: 1, unit: total, amount: total }]
 
       // Dated payment breakdown: Initial Paid (purchase date), each Due paid with
       // its date, dues still to pay, and the balance remaining.
@@ -490,6 +503,7 @@ export default function Customers() {
         custName:   customer.name || '',
         custAddr:   [customer.address, customer.area].filter(Boolean).join(', '),
         custMobile: customer.mobile || '',
+        custGst:    customer.gst_number || '',
         items, total, received, pending, breakdown,
       })
       const w = window.open('', '_blank')
@@ -1385,6 +1399,7 @@ export default function Customers() {
                 </select>
               </div>
               <div><label className="label">Customer since</label><input type="date" className="input" value={form.since} onChange={e=>setForm(f=>({...f,since:e.target.value}))}/></div>
+              <div><label className="label">GST Number (optional)</label><input className="input" value={form.gst_number} onChange={e=>setForm(f=>({...f,gst_number:e.target.value}))} placeholder="e.g. 33ABCDE1234F1Z5"/></div>
               <div className="col-span-2"><label className="label">Address</label><input className="input" value={form.address} onChange={e=>setForm(f=>({...f,address:e.target.value}))}/></div>
             </div>
 
@@ -1616,6 +1631,7 @@ export default function Customers() {
               </select>
             </div>
             <div><label className="label">Customer since</label><input type="date" className="input" value={editModal.since} onChange={e=>setEditModal(m=>({...m,since:e.target.value}))}/></div>
+            <div><label className="label">GST Number (optional)</label><input className="input" value={editModal.gst_number||''} onChange={e=>setEditModal(m=>({...m,gst_number:e.target.value}))} placeholder="e.g. 33ABCDE1234F1Z5"/></div>
             <div className="col-span-2"><label className="label">Address</label><input className="input" value={editModal.address||''} onChange={e=>setEditModal(m=>({...m,address:e.target.value}))}/></div>
             {canEdit && (
               <>

@@ -76,6 +76,8 @@ const BLANK_FORM = {
   inquiry_type: 'new_installation',
   source: 'walk_in',
   status: 'pending',
+  enquiry_date: new Date().toISOString().split('T')[0], // settable enquiry date
+  notes: '',                // free-text notes
   stock_deducted: false,    // whether stock was already reduced for this enquiry
 }
 
@@ -127,6 +129,8 @@ export default function Enquiry() {
       inquiry_type: e.inquiry_type || 'new_installation',
       source: e.source || 'offline',
       status: e.status || 'pending',
+      enquiry_date: e.created_at ? e.created_at.split('T')[0] : new Date().toISOString().split('T')[0],
+      notes: e.notes || '',
       stock_deducted: !!e.stock_deducted,
     })
     setStockSearch('')
@@ -367,6 +371,12 @@ export default function Enquiry() {
     const items = buying ? form.items : []
     const kinds = [...new Set(items.map(i => i.category === 'Cabinet' ? 'Model' : 'Spare'))]
 
+    // Enquiry date the user set — keep the current time-of-day for ordering
+    const nowTime = new Date().toTimeString().split(' ')[0]
+    const enquiryCreatedAt = form.enquiry_date
+      ? new Date(`${form.enquiry_date}T${nowTime}`).toISOString()
+      : new Date().toISOString()
+
     // Stock is reserved as soon as items are on an active (non-rejected) enquiry.
     const shouldDeduct = buying && items.length > 0 && form.status !== 'rejected'
     const oldMap = (editingId && form.stock_deducted) ? qtyMap(form._origItems) : {}
@@ -388,14 +398,15 @@ export default function Enquiry() {
       items,
       stock_id: null,
       stock_deducted: shouldDeduct,
-      notes: '',
+      notes: form.notes || '',
+      created_at: enquiryCreatedAt,
     }
 
     // Save. If the optional address/area columns haven't been added yet,
     // gracefully retry without them so enquiries still save.
     const doSave = (p) => editingId
       ? supabase.from('call_enquiries').update(p).eq('id', editingId)
-      : supabase.from('call_enquiries').insert([{ ...p, created_at: new Date().toISOString() }])
+      : supabase.from('call_enquiries').insert([p])
 
     let { error } = await doSave(payload)
     if (error && /customer_a(rea|ddress)|column/i.test(error.message || '')) {
@@ -1084,6 +1095,17 @@ export default function Enquiry() {
             </select>
           </div>
 
+          {/* Date */}
+          <div>
+            <label className="label mb-1">Date</label>
+            <input
+              type="date"
+              className="input"
+              value={form.enquiry_date}
+              onChange={(e) => setForm({ ...form, enquiry_date: e.target.value })}
+            />
+          </div>
+
           {/* Status */}
           <div>
             <label className="label mb-1">Status</label>
@@ -1098,6 +1120,18 @@ export default function Enquiry() {
               <option value="completed">Completed</option>
               <option value="rejected">Rejected</option>
             </select>
+          </div>
+
+          {/* Notes */}
+          <div>
+            <label className="label mb-1">Notes</label>
+            <textarea
+              className="input"
+              rows="3"
+              placeholder="Any notes about this enquiry…"
+              value={form.notes}
+              onChange={(e) => setForm({ ...form, notes: e.target.value })}
+            />
           </div>
         </div>
         <ModalFooter>

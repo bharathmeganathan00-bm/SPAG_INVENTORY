@@ -86,8 +86,13 @@ export default function LeavePermission() {
         payload.leave_reason = leaveReason
       }
 
-      const { error } = await supabase.from('leave_requests').insert(payload)
-      
+      let { error } = await supabase.from('leave_requests').insert(payload)
+      // If the multi-day leave_end_date column hasn't been added yet, retry without it
+      if (error && /leave_end_date|column/i.test(error.message || '')) {
+        const { leave_end_date, ...noEnd } = payload
+        ;({ error } = await supabase.from('leave_requests').insert(noEnd))
+      }
+
       if (error) throw error
 
       // Log to update_log

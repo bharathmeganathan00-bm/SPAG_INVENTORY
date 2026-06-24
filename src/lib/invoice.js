@@ -44,6 +44,28 @@ export function parseInvoiceItems(serviceCalls, fallbackName, total) {
   return items
 }
 
+// Resolve the cabinet / model name a customer bought — used as the ONLY line
+// item on the bill (no spares, no quantities).
+// The installation record always lists the cabinet/model FIRST, with spares
+// after it (e.g. "Installation: Aqua Roma - Metallic Blue (x1), U Flow (x1), …"),
+// so the cabinet is the first product of the installation (or earliest) call.
+export function resolveCabinetName(customer) {
+  const calls = (customer.service_calls || []).filter(s => s && s.spares_replaced)
+  if (calls.length) {
+    const install = calls.find(s => /^\s*installation/i.test(s.spares_replaced))
+      || calls.slice().sort((a, b) => new Date(a.call_datetime || 0) - new Date(b.call_datetime || 0))[0]
+    const first = (install.spares_replaced || '')
+      .replace(/^(installation|service)\s*:\s*/i, '') // drop the "Installation:"/"Service:" label
+      .split(',')[0]                                   // first product = the cabinet/model
+      .replace(/\s*\(x\d+\)\s*$/i, '')                 // drop the trailing "(xN)"
+      .trim()
+    if (first) return first
+  }
+  if (customer.cabinet_names && customer.cabinet_names.length) return customer.cabinet_names.join(', ')
+  if (customer.purifier_model_name && customer.purifier_model_name !== 'Unknown') return customer.purifier_model_name
+  return 'RO Purifier System'
+}
+
 // Assign + persist a permanent invoice number for a customer (once), then reuse it.
 // Returns { invNo, invDate, saved }. If the columns don't exist yet, saved=false.
 export async function ensureInvoiceNo(supabase, customer) {
@@ -154,7 +176,7 @@ export function buildPaymentBreakdown({ initialAmount, purchaseDate, payments, p
 // Render the full printable invoice HTML.
 //   breakdown (optional): [{ label, value, cls }] rows shown in the totals box.
 //     When omitted, a simple Paid / Balance Due summary is shown for partial bills.
-export function buildInvoiceHTML({ logo, invNo, dateStr, isPaid, custName, custAddr, custMobile, items, total, received, pending, breakdown }) {
+export function buildInvoiceHTML({ logo, invNo, dateStr, isPaid, custName, custAddr, custMobile, custGst, items, total, received, pending, breakdown }) {
   const status    = isPaid ? 'Paid' : 'Partially Paid'
   const statusCls = isPaid ? 'paid' : 'due'
   const rows = items.map(it => `
@@ -223,7 +245,7 @@ export function buildInvoiceHTML({ logo, invNo, dateStr, isPaid, custName, custA
   </div>
   <div class="billto-k">BILL TO</div>
   <div class="billto-name">${custName}</div>
-  <div class="billto-meta">${custAddr || ''}<br>📱 ${custMobile || ''}</div>
+  <div class="billto-meta">${custAddr || ''}<br>📱 ${custMobile || ''}${custGst ? `<br>GST: ${custGst}` : ''}</div>
   <table>
     <thead><tr><th>ITEM</th><th class="c">QTY</th><th class="r">UNIT PRICE</th><th class="r">AMOUNT</th></tr></thead>
     <tbody>${rows}</tbody>
