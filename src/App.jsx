@@ -8,17 +8,13 @@ import Inventory  from './pages/Inventory'
 import Zones      from './pages/Zones'
 import Jobs       from './pages/Jobs'
 import TechTracker from './pages/TechTracker'
-import BagStock   from './pages/BagStock'
 import Analytics  from './pages/Analytics'
-import Product    from './pages/Product'
 import Customers  from './pages/Customers'
 import EMI        from './pages/EMI'
-import OnlineOrders from './pages/OnlineOrders'
 import Updates    from './pages/Updates'
 import Users      from './pages/Users'
 import JobHistory from './pages/JobHistory'
 import JobReports from './pages/JobReports'
-import ServiceCalls from './pages/ServicesCall'
 import Attendance from './pages/Attendance'
 import QRScanner from './pages/QRScanner'
 import AttendanceTracker from './pages/AttendanceTracker'
@@ -27,7 +23,8 @@ import LeavePermission from './pages/LeavePermission'
 import Enquiry from './pages/Enquiry'
 
 function Protected({ children, roles }) {
-  const { user } = useAuth()
+  const { user, loading } = useAuth()
+  if (loading) return <div className="min-h-screen flex items-center justify-center text-gray-500">Loading…</div>
   if (!user) return <Navigate to="/login" replace />
   if (roles && !roles.includes(user.role)) return <Navigate to="/" replace />
   return children
@@ -51,17 +48,13 @@ function AppRoutes() {
         <Route path="zones"      element={<Protected roles={['admin','manager']}><Zones /></Protected>} />
         <Route path="jobs"       element={<Jobs />} />
         <Route path="tracker"    element={<TechTracker />} />
-        <Route path="bagstock"   element={<BagStock />} />
         <Route path="analytics"  element={<Protected roles={['admin','manager']}><Analytics /></Protected>} />
-        <Route path="product"    element={<Product />} />
         <Route path="customers"  element={<Customers />} />
         <Route path="emi"        element={<EMI />} />
-        <Route path="online"     element={<OnlineOrders />} />
         <Route path="updates"    element={<Protected roles={['admin','manager']}><Updates /></Protected>} />
         <Route path="users"      element={<Protected roles={['admin','manager']}><Users /></Protected>} />
         <Route path="jobhistory" element={<Protected roles={['admin','manager']}><JobHistory /></Protected>} />
         <Route path="jobreports" element={<Protected roles={['admin','manager']}><JobReports /></Protected>} />
-        <Route path="servicecalls" element={<Protected roles={['admin','manager']}><ServiceCalls /></Protected>} />
         <Route path="enquiry" element={<Protected roles={['admin','manager']}><Enquiry /></Protected>} />
         {/* Attendance tracking route - requires authentication */}
         <Route path="attendance-tracker" element={<Protected roles={['admin','manager']}><AttendanceTracker /></Protected>} />

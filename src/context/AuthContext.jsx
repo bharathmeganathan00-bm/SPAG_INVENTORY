@@ -1,28 +1,121 @@
-import { createContext, useContext, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
 
 const AuthContext = createContext(null)
 
+function normalizePhone(phone) {
+  const value = phone.trim().replace(/[\s()-]/g, '')
+  if (value.startsWith('+')) return value
+  if (value.startsWith('91') && value.length === 12) return `+${value}`
+  if (/^\d{10}$/.test(value)) return `+91${value}`
+  return value
+}
+
 export function AuthProvider({ children }) {
-  const [user, setUser] = useState(() => {
-    const s = localStorage.getItem('ro_user')
-    return s ? JSON.parse(s) : null
-  })
-  const [loading, setLoading] = useState(false)
+  const [user, setUser] = useState(null)
+  const [loading, setLoading] = useState(true)
+
+  const loadProfile = useCallback(async (authUser) => {
+    if (!authUser) {
+      setUser(null)
+      setLoading(false)
+      return
+    }
+
+    const { data, error } = await supabase
+      .from('app_users')
+      .select('id, name, phone, role, area, status')
+      .eq('id', authUser.id)
+      .single()
+
+    if (error) console.error('Unable to load the account profile:', error.message)
+    if (error || !data || data.status !== 'active') {
+      await supabase.auth.signOut()
+      setUser(null)
+      setLoading(false)
+      return
+    }
+
+    setUser(data)
+    setLoading(false)
+  }, [])
+
+  useEffect(() => {
+    let active = true
+    localStorage.removeItem('ro_user')
+
+    supabase.auth.getSession().then(({ data, error }) => {
+      if (!active) return
+      if (error) {
+        console.error('Unable to restore the login session:', error.message)
+        setLoading(false)
+        return
+      }
+      void loadProfile(data.session?.user ?? null)
+    })
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (!session) {
+        setUser(null)
+        setLoading(false)
+        return
+      }
+      setLoading(true)
+      window.setTimeout(() => {
+        if (active) void loadProfile(session.user)
+      }, 0)
+    })
+
+    return () => {
+      active = false
+      subscription.unsubscribe()
+    }
+  }, [loadProfile])
 
   const login = async (phone, password) => {
     setLoading(true)
-    const { data, error } = await supabase
-      .from('app_users').select('*')
-      .eq('phone', phone.trim()).eq('password', password).eq('status','active').single()
+    const loginId = phone.trim()
+    const credentials = loginId.includes('@')
+      ? { email: loginId, password }
+      : { phone: normalizePhone(loginId), password }
+    const { data, error } = await supabase.auth.signInWithPassword(credentials)
+
+    if (error) {
+      setLoading(false)
+      return { error: 'Email/phone or password is incorrect' }
+    }
+
+    const { data: profile, error: profileError } = await supabase
+      .from('app_users')
+      .select('id, name, phone, role, area, status')
+      .eq('id', data.user.id)
+      .single()
+
+    if (profileError) {
+      console.error('Unable to load the account profile:', profileError.message)
+      await supabase.auth.signOut()
+      setUser(null)
+      setLoading(false)
+      return { error: 'Unable to load your account profile. Contact your administrator.' }
+    }
+
+    if (!profile || profile.status !== 'active') {
+      await supabase.auth.signOut()
+      setUser(null)
+      setLoading(false)
+      return { error: 'This account is not active. Contact your administrator.' }
+    }
+
+    setUser(profile)
     setLoading(false)
-    if (error || !data) return { error: 'Wrong phone or password' }
-    localStorage.setItem('ro_user', JSON.stringify(data))
-    setUser(data)
-    return { data }
+    return { data: profile }
   }
 
-  const logout = () => { localStorage.removeItem('ro_user'); setUser(null) }
+  const logout = async () => {
+    const { error } = await supabase.auth.signOut()
+    if (error) console.error('Unable to sign out:', error.message)
+    setUser(null)
+  }
 
   return (
     <AuthContext.Provider value={{ user, login, logout, loading }}>

@@ -4,7 +4,6 @@ import { useAuth } from '../context/AuthContext'
 import { useBusiness } from '../context/BusinessContext'
 import { fmt12, fmtD, fmtM, logAction } from '../lib/utils'
 import Modal, { ModalFooter } from '../components/Modal'
-import spagImage from '../images/spag-image.png'
 import { buildInvoiceHTML, ensureInvoiceNo, computeEmiDues, fetchInvoicePayments, buildPaymentBreakdown, resolveCabinetName } from '../lib/invoice'
 
 const STATUS_COLORS = {
@@ -497,7 +496,6 @@ export default function Customers() {
       const dateStr = new Date((invDate || new Date().toISOString().split('T')[0]) + 'T00:00:00')
         .toLocaleDateString('en-IN', { day:'numeric', month:'long', year:'numeric' })
       const html = buildInvoiceHTML({
-        logo:       new URL(spagImage, document.baseURI).href,
         invNo, dateStr,
         isPaid:     pending <= 0,
         custName:   customer.name || '',
@@ -509,6 +507,8 @@ export default function Customers() {
       const w = window.open('', '_blank')
       if (!w) { alert('Please allow pop-ups for this site to download the bill.'); return }
       w.document.write(html); w.document.close()
+    } catch (error) {
+      alert(`Could not generate customer invoice: ${error.message}`)
     } finally {
       setBillBusy(null)
     }

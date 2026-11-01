@@ -1,6 +1,6 @@
 // ===========================================================================
 // Shared invoice / bill generation — used by Customers page and EMI page so
-// both produce the EXACT same SPAG bill template.
+// both produce the same H2O Water Purifier bill template.
 //
 //  - Fixed company + bank details (never change).
 //  - Only the customer details + purchased items + payment breakdown vary.
@@ -8,14 +8,14 @@
 //    assigned the first time a bill is generated and reused on every re-download.
 // ===========================================================================
 
-// Fixed company + bank details (never change)
+// Fill in the new company's verified billing details before issuing invoices.
 export const COMPANY = {
-  name:   'SPAG Eagle Global Private Limited',
-  addr:   'No.1, Oulgaret (Uzhavarkarai) Main Road, Mettupalayam, Puducherry 605009',
-  phone:  '6383975781 / 8870832121',
-  email:  'info@spagglobal.com',
-  gst:    '34ABSCS9780R1ZX',
-  bank:   { acc: '45119431098', ifsc: 'SBIN0001613', name: 'STATE BANK OF INDIA', branch: 'ADB PONDICHERRY' },
+  name:   'H2O Water Purifier',
+  addr:   '',
+  phone:  '',
+  email:  '',
+  gst:    '',
+  bank:   { acc: '', ifsc: '', name: '', branch: '' },
 }
 
 export const inrMoney = n => '₹' + Number(n||0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
@@ -75,7 +75,7 @@ export async function ensureInvoiceNo(supabase, customer) {
   const { data: rows } = await supabase.from('customers').select('invoice_no').not('invoice_no', 'is', null)
   let max = 0
   ;(rows || []).forEach(r => { const m = (r.invoice_no || '').match(/(\d+)\s*$/); if (m) max = Math.max(max, parseInt(m[1])) })
-  const invNo   = `SPAG-B-${String(max + 1).padStart(4, '0')}`
+  const invNo   = `H2O-B-${String(max + 1).padStart(4, '0')}`
   const invDate = new Date().toISOString().split('T')[0]
   const { error } = await supabase.from('customers')
     .update({ invoice_no: invNo, invoice_date: invDate }).eq('id', customer.id)
@@ -83,14 +83,14 @@ export async function ensureInvoiceNo(supabase, customer) {
 }
 
 // Compute the EMI installment schedule for a customer.
-//   < ₹2,000 financed → 1 due,  ₹2,000–₹4,999 → 2 dues,  ₹5,000+ → 3 dues
+// Financed balances are split into at most two dues.
 // Returns { installments, details:[{number,amount,paid,remaining,status}], pendingAmount, ... }
 export function computeEmiDues({ totalAmount, initialAmount, received }) {
   totalAmount   = Number(totalAmount)   || 0
   initialAmount = Number(initialAmount) || 0
   received      = Number(received)      || 0
   const financed = Math.max(0, totalAmount - initialAmount)
-  const n = financed <= 0 ? 0 : financed < 2000 ? 1 : financed < 5000 ? 2 : 3
+  const n = financed <= 0 ? 0 : 2
   const duePerInstallment = n > 0 ? Math.ceil(financed / n) : 0
   const inst = Array.from({ length: n }, (_, i) => i < n - 1 ? duePerInstallment : Math.max(0, financed - duePerInstallment * (n - 1)))
   let paidToward = Math.max(0, received - initialAmount)
@@ -120,9 +120,10 @@ export function computeEmiDues({ totalAmount, initialAmount, received }) {
 export async function fetchInvoicePayments(supabase, customer) {
   const name = (customer.name || '').trim()
   if (!name) return []
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('update_log').select('description, logged_at')
     .eq('category', 'payment').order('logged_at', { ascending: true })
+  if (error) throw new Error(`Could not load payment history for the invoice: ${error.message}`)
   const re = /(?:Due (\d+)|Payment) collected \((₹[\d,]+)\) from (.+?)(?: :: ([^\[]*))?(?: \[([^\]]+)\])?$/
   const payments = []
   ;(data || []).forEach(log => {
@@ -144,7 +145,12 @@ export async function fetchInvoicePayments(supabase, customer) {
 const fmtBillDate = d => {
   if (!d) return ''
   const dt = new Date(d)
-  return isNaN(dt) ? '' : dt.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+  return isNaN(dt) ? '' : dt.toLocaleDateString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'Asia/Kolkata',
+  })
 }
 
 // Build the dated payment breakdown rows for the bill's totals box:
@@ -159,8 +165,10 @@ export function buildPaymentBreakdown({ initialAmount, purchaseDate, payments, p
   }
   const paidDueNumbers = new Set()
   ;(payments || []).forEach(p => {
-    if (p.due) paidDueNumbers.add(p.due)
-    const lbl = p.due ? `Due ${p.due} Paid · ${fmtBillDate(p.date)}` : `Payment · ${fmtBillDate(p.date)}`
+    if (p.due && p.due <= 2) paidDueNumbers.add(p.due)
+    const lbl = p.due && p.due <= 2
+      ? `Due ${p.due} Paid · ${fmtBillDate(p.date)}`
+      : `Payment · ${fmtBillDate(p.date)}`
     rows.push({ label: lbl, value: inrMoney(p.amount), cls: 'paid' })
   })
   // Scheduled dues not yet paid (no logged payment for them)
@@ -176,7 +184,7 @@ export function buildPaymentBreakdown({ initialAmount, purchaseDate, payments, p
 // Render the full printable invoice HTML.
 //   breakdown (optional): [{ label, value, cls }] rows shown in the totals box.
 //     When omitted, a simple Paid / Balance Due summary is shown for partial bills.
-export function buildInvoiceHTML({ logo, invNo, dateStr, isPaid, custName, custAddr, custMobile, custGst, items, total, received, pending, breakdown }) {
+export function buildInvoiceHTML({ invNo, dateStr, isPaid, custName, custAddr, custMobile, custGst, items, total, received, pending, breakdown }) {
   const status    = isPaid ? 'Paid' : 'Partially Paid'
   const statusCls = isPaid ? 'paid' : 'due'
   const rows = items.map(it => `
@@ -191,6 +199,14 @@ export function buildInvoiceHTML({ logo, invNo, dateStr, isPaid, custName, custA
     : (pending > 0
         ? `<div class="row"><span>Paid</span><span class="paid">${inrMoney(received)}</span></div><div class="row"><span>Balance Due</span><span class="due">${inrMoney(pending)}</span></div>`
         : '')
+  const companyContact = [COMPANY.phone, COMPANY.email].filter(Boolean).join(' • ')
+  const companyMeta = [COMPANY.addr, companyContact, COMPANY.gst && `GST: ${COMPANY.gst}`].filter(Boolean).join('<br>')
+  const bankMeta = [
+    COMPANY.bank.acc && `Account: ${COMPANY.bank.acc}`,
+    COMPANY.bank.ifsc && `IFSC: ${COMPANY.bank.ifsc}`,
+    COMPANY.bank.name && `Bank: ${COMPANY.bank.name}`,
+    COMPANY.bank.branch && `Branch: ${COMPANY.bank.branch}`,
+  ].filter(Boolean).join('<br>')
   return `<!doctype html><html><head><meta charset="utf-8"><title>${invNo}</title>
 <style>
   *{box-sizing:border-box;margin:0;padding:0;font-family:Arial,Helvetica,sans-serif}
@@ -198,7 +214,7 @@ export function buildInvoiceHTML({ logo, invNo, dateStr, isPaid, custName, custA
   .head{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:3px solid #0f1f3d;padding-bottom:16px;margin-bottom:22px}
   .co-name{font-size:22px;font-weight:bold;color:#0f1f3d}
   .co-meta{color:#4b5563;font-size:11px;line-height:1.7;margin-top:5px}
-  .logo{width:92px;height:auto;object-fit:contain}
+  .brand-mark{width:58px;height:58px;border-radius:14px;background:#0891b2;color:#fff;display:flex;align-items:center;justify-content:center;font-size:19px;font-weight:bold}
   .title{font-size:28px;font-weight:bold;color:#0f1f3d;margin-bottom:16px;letter-spacing:.5px}
   .meta{display:flex;gap:12px;margin-bottom:20px}
   .meta .box{flex:1;border:1px solid #e5e7eb;border-radius:8px;padding:10px 14px}
@@ -233,9 +249,9 @@ export function buildInvoiceHTML({ logo, invNo, dateStr, isPaid, custName, custA
   <div class="head">
     <div>
       <div class="co-name">${COMPANY.name}</div>
-      <div class="co-meta">${COMPANY.addr}<br>${COMPANY.phone} • ${COMPANY.email}<br>GST: ${COMPANY.gst}</div>
+      ${companyMeta ? `<div class="co-meta">${companyMeta}</div>` : ''}
     </div>
-    <img class="logo" src="${logo}" alt="SPAG"/>
+    <div class="brand-mark" aria-label="H2O">H2O</div>
   </div>
   <div class="title">INVOICE</div>
   <div class="meta">
@@ -253,7 +269,7 @@ export function buildInvoiceHTML({ logo, invNo, dateStr, isPaid, custName, custA
   <div class="bottom">
     <div class="left">
       <div class="warranty"><div class="k">WARRANTY / TERMS</div><div class="t">Payment due within 30 days of invoice date.</div></div>
-      <div class="bank"><div class="k">BANK DETAILS</div>Account: ${COMPANY.bank.acc}<br>IFSC: ${COMPANY.bank.ifsc}<br>Bank: ${COMPANY.bank.name}<br>Branch: ${COMPANY.bank.branch}</div>
+      ${bankMeta ? `<div class="bank"><div class="k">BANK DETAILS</div>${bankMeta}</div>` : ''}
     </div>
     <div class="totals">
       <div class="row"><span>Subtotal</span><span>${inrMoney(total)}</span></div>${breakdownRows}

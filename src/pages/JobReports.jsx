@@ -26,7 +26,7 @@ export default function JobReports() {
     const to   = new Date(dateTo);   to.setHours(23,59,59,999)
 
     let q = supabase.from('jobs')
-      .select('*,zones(name,color)')
+      .select('*')
       .gte('created_at', from.toISOString())
       .lte('created_at', to.toISOString())
       .order('created_at', { ascending: false })
@@ -166,7 +166,6 @@ export default function JobReports() {
                   {job.total_duration_minutes && (
                     <div className="text-xs text-gray-400 mt-1">{Math.floor(job.total_duration_minutes/60)}h {job.total_duration_minutes%60}m</div>
                   )}
-                  {job.zones && <div className="flex items-center justify-end gap-1 mt-1"><span className="w-2 h-2 rounded-full" style={{background:job.zones.color}}/><span className="text-xs text-gray-400">{job.zones.name}</span></div>}
                 </div>
               </div>
             </div>

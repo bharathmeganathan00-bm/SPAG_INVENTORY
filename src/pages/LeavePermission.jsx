@@ -4,11 +4,19 @@ import { useAuth } from '../context/AuthContext'
 import Modal, { ModalFooter } from '../components/Modal'
 import { fmt12 } from '../lib/utils'
 
+const todayIST = () => new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Kolkata',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+}).format(new Date())
+
 export default function LeavePermission() {
   const { user } = useAuth()
   const [requests, setRequests] = useState([])
   const [requestModal, setRequestModal] = useState(false)
   const [filterStatus, setFilterStatus] = useState('all')
+  const [summaryMonth, setSummaryMonth] = useState(() => todayIST().slice(0, 7))
   const [requestType, setRequestType] = useState('permission') // 'leave' or 'permission'
   
   // Permission fields
@@ -17,8 +25,8 @@ export default function LeavePermission() {
   const [permissionReason, setPermissionReason] = useState('')
   
   // Leave fields
-  const [leaveDate, setLeaveDate] = useState(new Date().toISOString().split('T')[0])
-  const [leaveEndDate, setLeaveEndDate] = useState(new Date().toISOString().split('T')[0])
+  const [leaveDate, setLeaveDate] = useState(todayIST)
+  const [leaveEndDate, setLeaveEndDate] = useState(todayIST)
   const [leaveReason, setLeaveReason] = useState('')
   
   const [approvalModal, setApprovalModal] = useState(null)
@@ -29,6 +37,18 @@ export default function LeavePermission() {
   const isManager = user?.role === 'manager'
   const canSubmitRequest = user?.role === 'technician' || user?.role === 'admin'
   const canApprove = user?.role === 'manager' || user?.role === 'admin'
+
+  // Who may approve/reject a given request:
+  //   - never your own request
+  //   - admin   → anyone's request
+  //   - manager → only technician requests
+  const canReview = (r) => {
+    if (!r || r.status !== 'pending') return false
+    if (r.technician_id === user.id) return false
+    if (isAdmin) return true
+    if (isManager) return (r._requesterRole || 'technician') === 'technician'
+    return false
+  }
 
   useEffect(() => {
     loadRequests()
@@ -43,13 +63,34 @@ export default function LeavePermission() {
       query = query.eq('technician_id', user.id)
     }
 
-    const { data } = await query.order('requested_at', { ascending: false })
-    setRequests(data || [])
+    const { data, error } = await query.order('requested_at', { ascending: false })
+    if (error) {
+      alert(`Could not load leave and permission requests: ${error.message}`)
+      return
+    }
+
+    // Attach each requester's role so the approval flow can be enforced:
+    //   manager → approves/rejects TECHNICIAN requests
+    //   admin   → approves/rejects everyone's requests
+    const { data: users, error: usersError } = await supabase.from('app_users').select('id, role')
+    if (usersError) {
+      alert(`Could not load requester roles: ${usersError.message}`)
+      return
+    }
+    const roleMap = {}
+    ;(users || []).forEach(u => { roleMap[u.id] = u.role })
+    setRequests((data || []).map(r => ({ ...r, _requesterRole: roleMap[r.technician_id] || 'technician' })))
   }
 
   async function submitRequest() {
     if (requestType === 'permission') {
-      if (permissionHours === 0 && permissionMinutes === 0) {
+      const hours = Number(permissionHours) || 0
+      const minutes = Number(permissionMinutes) || 0
+      if (hours < 0 || hours > 8 || minutes < 0 || minutes > 59 || !Number.isInteger(hours) || !Number.isInteger(minutes)) {
+        alert('Enter permission time between 0 and 8 hours, and 0 and 59 minutes.')
+        return
+      }
+      if (hours === 0 && minutes === 0) {
         alert('Please enter hours or minutes')
         return
       }
@@ -77,8 +118,8 @@ export default function LeavePermission() {
       }
 
       if (requestType === 'permission') {
-        payload.permission_hours = parseInt(permissionHours)
-        payload.permission_minutes = parseInt(permissionMinutes)
+        payload.permission_hours = hours
+        payload.permission_minutes = minutes
         payload.permission_reason = permissionReason
       } else {
         payload.leave_date = leaveDate
@@ -116,7 +157,7 @@ export default function LeavePermission() {
 
   async function approveRequest(id) {
     try {
-      const { error } = await supabase.from('leave_requests')
+      const { data, error } = await supabase.from('leave_requests')
         .update({
           status: 'approved',
           approved_by_id: user.id,
@@ -124,8 +165,12 @@ export default function LeavePermission() {
           approved_at: new Date().toISOString()
         })
         .eq('id', id)
+        .eq('status', 'pending')
+        .select('id')
+        .maybeSingle()
       
       if (error) throw error
+      if (!data) throw new Error('This request is no longer pending or you cannot review it.')
       
       // Log to update_log
       await supabase.from('update_log').insert({
@@ -152,7 +197,7 @@ export default function LeavePermission() {
     }
 
     try {
-      const { error } = await supabase.from('leave_requests')
+      const { data, error } = await supabase.from('leave_requests')
         .update({
           status: 'rejected',
           approved_by_id: user.id,
@@ -161,8 +206,12 @@ export default function LeavePermission() {
           rejection_reason: rejectionReason
         })
         .eq('id', id)
+        .eq('status', 'pending')
+        .select('id')
+        .maybeSingle()
       
       if (error) throw error
+      if (!data) throw new Error('This request is no longer pending or you cannot review it.')
       
       // Log to update_log
       await supabase.from('update_log').insert({
@@ -183,13 +232,42 @@ export default function LeavePermission() {
     }
   }
 
+  // The requester can delete their OWN request, but only while it's still
+  // pending — once management approves/rejects it, it can't be changed.
+  async function deleteRequest(r) {
+    if (r.technician_id !== user.id || r.status !== 'pending') return
+    if (!confirm('Delete this request? This can only be done before management approves or rejects it.')) return
+    try {
+      const { data, error } = await supabase.from('leave_requests')
+        .delete()
+        .eq('id', r.id)
+        .eq('technician_id', user.id)
+        .eq('status', 'pending')   // guard: refuse if it was just approved/rejected
+        .select()
+      if (error) throw error
+      if (!data || data.length === 0) {
+        alert('This request can no longer be deleted (it may have been approved or rejected).')
+      } else {
+        await supabase.from('update_log').insert({
+          category: 'leave',
+          description: `${user.name || user.email} deleted their ${r.request_type} request`,
+          by_id: user.id, by_name: user.name || user.email, by_role: user.role,
+          logged_at: new Date().toISOString()
+        })
+      }
+      loadRequests()
+    } catch (err) {
+      alert('Error: ' + err.message)
+    }
+  }
+
   function resetForm() {
     setRequestType('permission')
     setPermissionHours(0)
     setPermissionMinutes(0)
     setPermissionReason('')
-    setLeaveDate(new Date().toISOString().split('T')[0])
-    setLeaveEndDate(new Date().toISOString().split('T')[0])
+    setLeaveDate(todayIST())
+    setLeaveEndDate(todayIST())
     setLeaveReason('')
   }
 
@@ -201,6 +279,32 @@ export default function LeavePermission() {
     approved: 'badge-ok',
     rejected: 'badge-danger'
   }
+
+  // ---- Per-user monthly summary ----
+  const reqMonth = (r) => {
+    const d = r.request_type === 'leave' ? (r.leave_date || r.requested_at || r.created_at) : (r.requested_at || r.created_at)
+    return (d || '').slice(0, 7)
+  }
+  const leaveDaysOf = (r) => {
+    if (!r.leave_date) return 1
+    const start = new Date(r.leave_date), end = r.leave_end_date ? new Date(r.leave_end_date) : start
+    return Math.max(1, Math.round((end - start) / 86400000) + 1)
+  }
+  const mins2hm = (m) => `${Math.floor((m || 0) / 60)}h ${(m || 0) % 60}m`
+  const summaryRows = (() => {
+    const by = {}
+    requests.filter(r => reqMonth(r) === summaryMonth).forEach(r => {
+      const key = r.technician_id || r.technician_name
+      if (!by[key]) by[key] = { name: r.technician_name || 'Unknown', permCount: 0, permMins: 0, leaveCount: 0, leaveDays: 0, approved: 0, rejected: 0, pending: 0 }
+      const s = by[key]
+      if (r.request_type === 'permission') { s.permCount++; s.permMins += (Number(r.permission_hours) || 0) * 60 + (Number(r.permission_minutes) || 0) }
+      else { s.leaveCount++; s.leaveDays += leaveDaysOf(r) }
+      if (r.status === 'approved') s.approved++
+      else if (r.status === 'rejected') s.rejected++
+      else s.pending++
+    })
+    return Object.values(by).sort((a, b) => a.name.localeCompare(b.name))
+  })()
 
   return (
     <div className="space-y-6">
@@ -231,6 +335,49 @@ export default function LeavePermission() {
         </select>
       </div>
 
+      {/* Monthly per-user summary */}
+      <div className="bg-white border border-gray-100 rounded-xl p-4">
+        <div className="flex items-center justify-between gap-2 mb-3 flex-wrap">
+          <h2 className="font-semibold text-gray-800">📊 Monthly Summary {!canApprove && '(you)'}</h2>
+          <input
+            type="month"
+            className="input w-40"
+            value={summaryMonth}
+            onChange={e => setSummaryMonth(e.target.value)}
+          />
+        </div>
+        {summaryRows.length === 0 ? (
+          <p className="text-xs text-gray-400 text-center py-4">No requests for this month.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="bg-blue-50">
+                  <th className="th">Technician</th>
+                  <th className="th">Permissions</th>
+                  <th className="th">Leaves</th>
+                  <th className="th text-green-700">Approved</th>
+                  <th className="th text-red-600">Rejected</th>
+                  <th className="th text-amber-600">Pending</th>
+                </tr>
+              </thead>
+              <tbody>
+                {summaryRows.map((s, i) => (
+                  <tr key={i} className="hover:bg-gray-50">
+                    <td className="td font-medium">{s.name}</td>
+                    <td className="td">{s.permCount} <span className="text-gray-400">({mins2hm(s.permMins)})</span></td>
+                    <td className="td">{s.leaveCount} <span className="text-gray-400">({s.leaveDays}d)</span></td>
+                    <td className="td text-green-700 font-semibold">{s.approved}</td>
+                    <td className="td text-red-600 font-semibold">{s.rejected}</td>
+                    <td className="td text-amber-600 font-semibold">{s.pending}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
       {/* Table */}
       <div className="bg-white border border-gray-100 rounded-xl overflow-hidden">
         <div className="overflow-x-auto">
@@ -243,13 +390,16 @@ export default function LeavePermission() {
                 <th className="th">Reason</th>
                 <th className="th">Status</th>
                 <th className="th">Requested</th>
-                {canApprove && <th className="th">Action</th>}
+                <th className="th">Action</th>
               </tr>
             </thead>
             <tbody>
               {filtered.map(r => (
                 <tr key={r.id} className="hover:bg-gray-50">
-                  <td className="td font-medium">{r.technician_name}</td>
+                  <td className="td font-medium">
+                    {r.technician_name}
+                    <div className="text-gray-400 text-[10px] capitalize">{r._requesterRole}</div>
+                  </td>
                   <td className="td">
                     <span className={r.request_type === 'permission' ? 'text-blue-600' : 'text-purple-600'}>
                       {r.request_type === 'permission' ? '⏱️ Permission' : '📅 Leave'}
@@ -275,20 +425,25 @@ export default function LeavePermission() {
                     </span>
                   </td>
                   <td className="td text-gray-500 text-xs">{fmt12(r.requested_at)}</td>
-                  {canApprove && (
-                    <td className="td">
-                      {r.status === 'pending' && r.technician_id !== user.id ? (
-                        <button
-                          className="btn btn-sm text-blue-600"
-                          onClick={() => setApprovalModal(r)}
-                        >
-                          Review
-                        </button>
-                      ) : (
-                        <span className="text-gray-300">—</span>
-                      )}
-                    </td>
-                  )}
+                  <td className="td">
+                    {r.technician_id === user.id && r.status === 'pending' ? (
+                      <button
+                        className="btn btn-sm text-red-600"
+                        onClick={() => deleteRequest(r)}
+                      >
+                        Delete
+                      </button>
+                    ) : canReview(r) ? (
+                      <button
+                        className="btn btn-sm text-blue-600"
+                        onClick={() => setApprovalModal(r)}
+                      >
+                        Review
+                      </button>
+                    ) : (
+                      <span className="text-gray-300">—</span>
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>

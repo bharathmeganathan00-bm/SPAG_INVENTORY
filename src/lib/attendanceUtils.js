@@ -288,6 +288,45 @@ export const getTodayDate = () => {
 // QR-BASED TECHNICIAN ATTENDANCE TRACKING FUNCTIONS
 // ============================================================
 
+const toAttendanceDashboardRecord = record => {
+  const totalMinutes = record.check_out_time
+    ? calculateTotalMinutes(record.check_in_time, record.check_out_time)
+    : null
+  return {
+    id: record.id,
+    technician_id: record.technician_id || '',
+    technician_name: record.technician_name || 'Unknown',
+    branch: record.branch || 'HEAD_OFFICE',
+    attendance_date: getTodayDateForTimestamp(record.check_in_time),
+    start_time: record.check_in_time,
+    end_time: record.check_out_time || null,
+    total_minutes: totalMinutes,
+    total_hours: totalMinutes === null ? null : Number((totalMinutes / 60).toFixed(2)),
+    status: record.check_out_time ? 'Completed' : 'Working',
+  }
+}
+
+const getTodayDateForTimestamp = timestamp => new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Kolkata',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+}).format(new Date(timestamp))
+
+const getCheckoutLogsForDate = async date => {
+  const start = new Date(`${date}T00:00:00+05:30`)
+  const end = new Date(start)
+  end.setUTCDate(end.getUTCDate() + 1)
+  const { data, error } = await supabase
+    .from('checkout_logs')
+    .select('*')
+    .gte('check_in_time', start.toISOString())
+    .lt('check_in_time', end.toISOString())
+    .order('check_in_time', { ascending: false })
+  if (error) throw error
+  return (data || []).map(toAttendanceDashboardRecord)
+}
+
 /**
  * Start attendance by scanning START QR code
  * @param {string} technicianId - Technician ID
@@ -452,43 +491,17 @@ export const getTodayTechnicianAttendance = async (technicianId) => {
  * @returns {Promise<array>} - Array of active technicians
  */
 export const getActiveTechnicians = async () => {
-  try {
-    const { data, error } = await supabase
-      .from('v_active_technicians_today')
-      .select('*')
-      .order('start_time', { ascending: false });
-
-    if (error) throw error;
-    
-    // Enrich with user names - use technician_id for enrichment
-    const enrichedData = await enrichTechnicianNamesFromIds(data || [], 'technician_id', 'technician_name');
-    return enrichedData;
-  } catch (error) {
-    console.error('Error fetching active technicians:', error);
-    return [];
-  }
-};
+  const rows = await getCheckoutLogsForDate(getTodayDate())
+  return rows.filter(record => record.status === 'Working')
+}
 
 /**
  * Get completed attendance for today
  * @returns {Promise<array>} - Array of completed attendance records
  */
 export const getCompletedAttendanceToday = async () => {
-  try {
-    const { data, error } = await supabase
-      .from('v_completed_attendance_today')
-      .select('*')
-      .order('end_time', { ascending: false });
-
-    if (error) throw error;
-    
-    // Enrich with user names
-    const enrichedData = await enrichTechnicianNamesFromIds(data || [], 'technician_id', 'technician_name');
-    return enrichedData;
-  } catch (error) {
-    console.error('Error fetching completed attendance:', error);
-    return [];
-  }
+  const rows = await getCheckoutLogsForDate(getTodayDate())
+  return rows.filter(record => record.status === 'Completed')
 };
 
 /**
@@ -499,22 +512,13 @@ export const getCompletedAttendanceToday = async () => {
  * @returns {Promise<array>} - Array of attendance records
  */
 export const getTechnicianAttendanceByDateRange = async (technicianId, startDate, endDate) => {
-  try {
-    const { data, error } = await supabase
-      .from('technician_attendance_tracking')
-      .select('*')
-      .eq('technician_id', technicianId)
-      .gte('attendance_date', startDate)
-      .lte('attendance_date', endDate)
-      .order('attendance_date', { ascending: false })
-      .order('start_time', { ascending: false });
-
-    if (error) throw error;
-    return data || [];
-  } catch (error) {
-    console.error('Error fetching technician attendance by date range:', error);
-    return [];
+  const records = []
+  const start = new Date(`${startDate}T00:00:00+05:30`)
+  const end = new Date(`${endDate}T00:00:00+05:30`)
+  for (const date = new Date(start); date <= end; date.setUTCDate(date.getUTCDate() + 1)) {
+    records.push(...await getCheckoutLogsForDate(getTodayDateForTimestamp(date)))
   }
+  return records.filter(record => record.technician_id === technicianId)
 };
 
 /**
@@ -523,22 +527,7 @@ export const getTechnicianAttendanceByDateRange = async (technicianId, startDate
  * @returns {Promise<array>} - Array of attendance records
  */
 export const getAttendanceByDate = async (date) => {
-  try {
-    const { data, error } = await supabase
-      .from('technician_attendance_tracking')
-      .select('*')
-      .eq('attendance_date', date)
-      .order('start_time', { ascending: false });
-
-    if (error) throw error;
-    
-    // Enrich with user names
-    const enrichedData = await enrichTechnicianNamesFromIds(data || [], 'technician_id', 'technician_name');
-    return enrichedData;
-  } catch (error) {
-    console.error('Error fetching attendance by date:', error);
-    return [];
-  }
+  return getCheckoutLogsForDate(date)
 };
 
 /**
@@ -546,33 +535,32 @@ export const getAttendanceByDate = async (date) => {
  * @returns {Promise<object>} - Attendance summary
  */
 export const getAttendanceSummaryToday = async () => {
-  try {
-    const today = getTodayDate();
-
-    const { data, error } = await supabase
-      .from('v_daily_attendance_summary')
-      .select('*')
-      .eq('attendance_date', today)
-      .single();
-
-    if (error && error.code !== 'PGRST116') {
-      throw error;
-    }
-
-    return data || {
-      attendance_date: today,
-      total_technicians: 0,
-      currently_working: 0,
-      completed: 0,
-      avg_hours_worked: 0,
-      total_hours_worked: 0,
-      days_tracked: 0,
-    };
-  } catch (error) {
-    console.error('Error fetching attendance summary:', error);
-    return null;
+  const today = getTodayDate()
+  const [records, users] = await Promise.all([
+    getCheckoutLogsForDate(today),
+    supabase.from('app_users').select('id').eq('role', 'technician').eq('status', 'active'),
+  ])
+  if (users.error) throw users.error
+  const completedMinutes = records.reduce((sum, record) => {
+    if (record.total_minutes !== null) return sum + record.total_minutes
+    if (record.status === 'Working') return sum + calculateTotalMinutes(record.start_time, new Date().toISOString())
+    return sum
+  }, 0)
+  const completedHours = records
+    .filter(record => record.status === 'Completed')
+    .map(record => record.total_hours || 0)
+  return {
+    attendance_date: today,
+    total_technicians: users.data?.length || 0,
+    currently_working: records.filter(record => record.status === 'Working').length,
+    completed: records.filter(record => record.status === 'Completed').length,
+    avg_hours_worked: completedHours.length
+      ? Number((completedHours.reduce((sum, hours) => sum + hours, 0) / completedHours.length).toFixed(2))
+      : 0,
+    total_hours_worked: Number((completedMinutes / 60).toFixed(2)),
+    days_tracked: records.length ? 1 : 0,
   }
-};
+}
 
 /**
  * Format duration from minutes to readable format (e.g., 9h 30m)

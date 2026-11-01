@@ -1,10 +1,10 @@
-// Mark Attendance — QR check-in / check-out (validated against a registered QR), IST timing.
-// Uses the existing `checkout_logs` table (no extra DB setup needed).
+// QR check-in / check-out uses the attendance RPC and IST dates.
 import React, { useState, useEffect, useRef } from 'react'
 import { useAuth } from '../context/AuthContext.jsx'
 import { supabase } from '../lib/supabase'
 import Toast from '../components/Toast.jsx'
 import jsQR from 'jsqr'
+import QRCode from 'qrcode'
 import { formatTime, formatDate, getTodayDate } from '../lib/attendanceUtils.js'
 
 const QR_KEY = 'attendance_qr_value'
@@ -26,9 +26,11 @@ export default function Attendance() {
   const busyRef = useRef(false) // ensures one scan triggers the action only once
 
   const [tab, setTab] = useState('mark')           // 'mark' | 'history'
-  const [scanMode, setScanMode] = useState(null)   // null | 'mark' | 'register'
+  const [scanMode, setScanMode] = useState(null)
   const [scanning, setScanning] = useState(false)
   const [qrToken, setQrToken] = useState(null)     // registered attendance QR value ('' = none yet)
+  const [qrImage, setQrImage] = useState('')
+  const [pendingAction, setPendingAction] = useState(null)
   const [myOpen, setMyOpen] = useState(null)       // my open (checked-in, not out) session today
   const [today, setToday] = useState([])           // today's records (everyone)
   const [history, setHistory] = useState([])       // history (all for admin/manager, own for technician)
@@ -40,34 +42,66 @@ export default function Attendance() {
   const userName = user?.name || user?.email || 'User'
   const canScan = role === 'technician' || role === 'admin'
   const canViewAll = role === 'admin' || role === 'manager'
-  const isAdmin = role === 'admin'
+  const canManageQr = role === 'admin' || role === 'manager'
 
   useEffect(() => { loadAll() }, [user])
 
-  // Managers (and anyone who can't scan) only get the History view
+  useEffect(() => {
+    if (!qrToken) {
+      setQrImage('')
+      return
+    }
+
+    let active = true
+    QRCode.toDataURL(qrToken, { width: 280, margin: 2 })
+      .then(image => { if (active) setQrImage(image) })
+      .catch(error => {
+        console.error('Unable to render attendance QR:', error)
+        if (active) setToast({ message: 'Could not display the attendance QR.', type: 'error' })
+      })
+    return () => { active = false }
+  }, [qrToken])
+
+  // Managers only get the History view.
   useEffect(() => { if (user && !canScan) setTab('history') }, [user])
 
   async function loadAll() {
+    if (!user?.id) return
     try {
-      const { data: s } = await supabase.from('app_settings').select('value').eq('key', QR_KEY).maybeSingle()
-      setQrToken(s?.value ?? '')
+      if (canManageQr) {
+        const { data: s, error: settingsError } = await supabase.from('app_settings').select('value').eq('key', QR_KEY).maybeSingle()
+        if (settingsError) throw settingsError
+        setQrToken(s?.value ?? '')
+      } else {
+        setQrToken(null)
+      }
 
       const todayD = getTodayDate()
 
-      // Today — everyone who checked in today (IST)
-      const { data: recent } = await supabase.from('checkout_logs')
+      const { data: recent, error: recentError } = await supabase.from('checkout_logs')
         .select('*').order('check_in_time', { ascending: false }).limit(300)
+      if (recentError) throw recentError
       const todays = (recent || []).filter(r => istDate(r.check_in_time) === todayD)
       setToday(todays)
-      setMyOpen(todays.find(r => r.technician_id === user.id && !r.check_out_time) || null)
+      const { data: open, error: openError } = await supabase.from('checkout_logs')
+        .select('*')
+        .eq('technician_id', user.id)
+        .is('check_out_time', null)
+        .order('check_in_time', { ascending: false })
+        .limit(1)
+        .maybeSingle()
+      if (openError) throw openError
+      setMyOpen(open || null)
 
       // History — all for admin/manager, own for technician
       let hq = supabase.from('checkout_logs').select('*').order('check_in_time', { ascending: false }).limit(500)
       if (!canViewAll) hq = hq.eq('technician_id', user.id)
-      const { data: h } = await hq
+      const { data: h, error: historyError } = await hq
+      if (historyError) throw historyError
       setHistory(h || [])
     } catch (e) {
-      console.error('loadAll error', e)
+      console.error('Unable to load attendance:', e)
+      setToast({ message: `Could not load attendance: ${e.message}`, type: 'error' })
     }
   }
 
@@ -133,64 +167,51 @@ export default function Attendance() {
     stopCamera(); setScanMode(null) // stop immediately to avoid double-fire
     const value = (text || '').trim()
 
-    if (mode === 'register') {
-      if (!value) { setToast({ message: 'Could not read the QR. Try again.', type: 'error' }); return }
-      await registerQr(value)
+    setPendingAction({ type: myOpen ? 'check_out' : 'check_in', scannedValue: value })
+  }
+
+  async function createAttendanceQr() {
+    if (!canManageQr) return
+    if (qrToken) {
+      setToast({ message: 'The permanent attendance QR already exists; it cannot be replaced here.', type: 'info' })
       return
     }
 
-    // mark mode — must match the registered QR
-    if (!qrToken) { setToast({ message: 'No Attendance QR registered yet. Ask an admin to set it.', type: 'error' }); return }
-    if (value !== (qrToken || '').trim()) {
-      setToast({ message: '❌ Wrong QR. Please scan the official Attendance QR.', type: 'error' })
-      return
-    }
-    await markScan()
-  }
-
-  async function registerQr(value) {
-    try {
-      const { data: existing } = await supabase.from('app_settings').select('key').eq('key', QR_KEY).maybeSingle()
-      if (existing) await supabase.from('app_settings').update({ value }).eq('key', QR_KEY)
-      else await supabase.from('app_settings').insert({ key: QR_KEY, value })
-      setQrToken(value)
-      await supabase.from('update_log').insert({
-        category: 'attendance', description: `${userName} registered/updated the Attendance QR`,
-        by_user_id: user.id, by_name: userName, by_role: role, logged_at: new Date().toISOString(),
-      })
-      setToast({ message: '✅ Attendance QR saved. Only this QR will mark attendance now.', type: 'success' })
-    } catch (e) {
-      setToast({ message: 'Could not save QR: ' + e.message, type: 'error' })
-    }
-  }
-
-  async function markScan() {
     setLoading(true)
     try {
-      const now = new Date().toISOString()
-      if (myOpen) {
-        const m = minsBetween(myOpen.check_in_time, now)
-        const { error } = await supabase.from('checkout_logs')
-          .update({ check_out_time: now, total_hours: +(m / 60).toFixed(2), checkout_type: 'normal' })
-          .eq('id', myOpen.id)
-        if (error) throw error
-        await supabase.from('update_log').insert({
-          category: 'attendance', description: `${userName} checked OUT (${mins2hm(m)})`,
-          by_user_id: user.id, by_name: userName, by_role: role, logged_at: now,
-        })
-        setToast({ message: `✅ Checked out — ${mins2hm(m)}`, type: 'success' })
-      } else {
-        const { error } = await supabase.from('checkout_logs')
-          .insert({ technician_id: user.id, technician_name: userName, check_in_time: now })
-        if (error) throw error
-        await supabase.from('update_log').insert({
-          category: 'attendance', description: `${userName} checked IN`,
-          by_user_id: user.id, by_name: userName, by_role: role, logged_at: now,
-        })
-        setToast({ message: '✅ Checked in. Have a great day!', type: 'success' })
+      const { data: value, error } = await supabase.rpc('get_or_create_attendance_qr')
+      if (error) throw error
+      if (typeof value !== 'string' || !value.trim()) {
+        throw new Error('Supabase did not return the saved attendance QR.')
       }
+      setQrToken(value)
+      setToast({ message: 'Permanent attendance QR ready. Download and print it for the team.', type: 'success' })
+    } catch (e) {
+      setToast({ message: 'Could not save QR: ' + e.message, type: 'error' })
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  async function confirmAttendance() {
+    if (!pendingAction || loading) return
+    setLoading(true)
+    try {
+      const { data, error } = await supabase.rpc('mark_attendance_with_qr', {
+        p_scanned_value: pendingAction.scannedValue,
+      })
+      if (error) throw error
+      if (data?.action === 'check_out') {
+        setToast({ message: `✅ Checked out — ${mins2hm(data.total_minutes)}`, type: 'success' })
+      } else if (data?.action === 'check_in') {
+        setToast({ message: '✅ Checked in. Have a great day!', type: 'success' })
+      } else {
+        throw new Error('Attendance response was not recognized. Refresh and check your history.')
+      }
+      setPendingAction(null)
       await loadAll()
     } catch (e) {
+      setPendingAction(null)
       setToast({ message: 'Error: ' + e.message, type: 'error' })
     } finally {
       setLoading(false)
@@ -247,10 +268,15 @@ export default function Attendance() {
           <>
             {/* Scan action */}
             <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6 mb-4">
-              {!qrToken && (
+              {canManageQr && !qrToken && (
                 <div className="bg-amber-50 border border-amber-200 text-amber-800 text-sm rounded-lg p-3 mb-4">
-                  ⚠️ No Attendance QR registered yet.{isAdmin ? ' Tap “Set Attendance QR” and scan the official QR once.' : ' Ask an admin to set it.'}
+                  No Attendance QR created yet. Create one below before technicians can mark attendance.
                 </div>
+              )}
+              {!canManageQr && (
+                <p className="mb-4 rounded-lg border border-cyan-100 bg-cyan-50 p-3 text-sm text-cyan-900">
+                  Scan the official attendance QR. Confirm the action when prompted; check-out is recorded on the next scan.
+                </p>
               )}
 
               {canScan ? (
@@ -340,7 +366,7 @@ export default function Attendance() {
         <div className="fixed inset-0 bg-black/80 z-50 flex flex-col items-center justify-center p-4">
           <div className="w-full max-w-sm">
             <div className="text-center text-white font-semibold mb-3">
-              {scanMode === 'register' ? 'Scan the official Attendance QR to register it' : (myOpen ? 'Scan to Check Out' : 'Scan to Check In')}
+              {myOpen ? 'Scan to Check Out' : 'Scan to Check In'}
             </div>
             <div className="relative bg-black rounded-2xl overflow-hidden">
               <video ref={videoRef} autoPlay playsInline className="w-full h-80 object-cover" />
@@ -355,6 +381,51 @@ export default function Attendance() {
               </div>
             </div>
             <button onClick={closeScanner} className="w-full mt-3 py-3 rounded-xl font-bold text-white bg-red-600 hover:bg-red-700">✕ Close Scanner</button>
+          </div>
+        </div>
+      )}
+
+      {canManageQr && (
+        <div className="max-w-3xl mx-auto mt-4 rounded-2xl bg-white p-4 text-center shadow-lg sm:p-6">
+          <h2 className="font-bold text-gray-800">Official attendance QR</h2>
+          <p className="mt-1 text-sm text-gray-500">This QR is created once and stays the same. Print and place it at the attendance point.</p>
+          {qrImage && (
+            <div className="mx-auto my-4 w-fit rounded-xl border border-gray-200 bg-white p-3">
+              <img src={qrImage} alt="Official attendance QR code" className="h-56 w-56" />
+            </div>
+          )}
+          <div className="flex flex-wrap justify-center gap-2">
+            {qrImage && (
+              <a className="btn" href={qrImage} download="h2o-attendance-qr.png">Download QR</a>
+            )}
+            {!qrToken && (
+              <button className="btn btn-primary" onClick={createAttendanceQr} disabled={loading}>
+                {loading ? 'Creating…' : 'Create permanent attendance QR'}
+              </button>
+            )}
+            {qrToken && <span className="self-center text-sm font-medium text-green-700">Permanent QR active</span>}
+          </div>
+        </div>
+      )}
+
+      {pendingAction && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4" role="dialog" aria-modal="true" aria-labelledby="attendance-confirm-title">
+          <div className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-2xl">
+            <h2 id="attendance-confirm-title" className="text-lg font-bold text-gray-900">
+              Confirm check {pendingAction.type === 'check_in' ? 'in' : 'out'}
+            </h2>
+            <p className="mt-2 text-sm text-gray-600">
+              {pendingAction.type === 'check_in'
+                ? `Confirm that ${userName} is checking in now?`
+                : `Confirm that ${userName} is checking out now?`}
+            </p>
+            <p className="mt-1 text-xs text-gray-500">The QR and your account are verified before the attendance time is saved.</p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button className="btn" onClick={() => setPendingAction(null)} disabled={loading}>Cancel</button>
+              <button className="btn btn-primary" onClick={confirmAttendance} disabled={loading}>
+                {loading ? 'Saving…' : 'Confirm'}
+              </button>
+            </div>
           </div>
         </div>
       )}

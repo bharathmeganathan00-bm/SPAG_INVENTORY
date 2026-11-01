@@ -13,7 +13,6 @@ export default function Dashboard() {
   const [b2cStats, setB2c] = useState({ total:0, low:0, out:0, value:0 })
   const [b2bStats, setB2b] = useState({ total:0, low:0, out:0, value:0 })
   const [targets, setTgts] = useState({ b2c:1500000, b2b:3500000 })
-  const [myBag, setMyBag]  = useState({ items:0, total:0 })
   const [activeJob, setJob]= useState(null)
   const [pendingJobs, setPending] = useState(0)
   const [pendingJobsList, setPendingJobsList] = useState([])
@@ -133,13 +132,8 @@ export default function Dashboard() {
     await loadPendingCustomers()
 
     if (isTech) {
-      const [bag, job] = await Promise.all([
-        supabase.from('bag_stock').select('remaining_qty').eq('technician_id',user.id).gt('remaining_qty',0),
-        supabase.from('jobs').select('*').eq('assigned_to',user.id).eq('status','active').single(),
-      ])
-      const bagItems = bag.data||[]
-      setMyBag({ items: bagItems.length, total: bagItems.reduce((a,b)=>a+b.remaining_qty,0) })
-      if (job.data) setJob(job.data)
+      const { data: job } = await supabase.from('jobs').select('*').eq('assigned_to',user.id).eq('status','active').maybeSingle()
+      setJob(job || null)
     }
   }
 
@@ -201,13 +195,7 @@ export default function Dashboard() {
 
       {/* Technician view */}
       {isTech && (
-        <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 gap-2 sm:gap-4 mb-4">
-          <div className="card border-l-4 border-amber-400">
-            <div className="section-title">My bag stock</div>
-            <div className="text-2xl font-medium text-amber-700">{myBag.total}</div>
-            <div className="text-xs text-gray-400">{myBag.items} item types</div>
-            <button className="mt-2 text-xs text-amber-600 hover:underline" onClick={()=>navigate('/bagstock')}>View bag →</button>
-          </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 sm:gap-4 mb-4">
           <div className="card border-l-4 border-green-400">
             <div className="section-title">Active job</div>
             {activeJob ? (

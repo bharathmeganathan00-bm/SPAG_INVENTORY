@@ -4,14 +4,12 @@ import { useAuth } from '../context/AuthContext.jsx';
 import Toast from '../components/Toast.jsx';
 import { supabase } from '../lib/supabase.js';
 import {
-  getTodayAttendance,
-  getAttendanceByDateRange,
-  getEmployeeAttendance,
   enrichAttendanceWithUserNames,
   formatTime,
   formatDate,
   formatDuration,
   calculateTotalMinutes,
+  getTodayDate,
 } from '../lib/attendanceUtils.js';
 
 const AttendanceTracker = () => {
@@ -26,10 +24,10 @@ const AttendanceTracker = () => {
 
   // Form states
   const [startDate, setStartDate] = useState(
-    new Date().toISOString().split('T')[0]
+    getTodayDate()
   );
   const [endDate, setEndDate] = useState(
-    new Date().toISOString().split('T')[0]
+    getTodayDate()
   );
   const [employeeId, setEmployeeId] = useState('');
 
@@ -44,11 +42,13 @@ const AttendanceTracker = () => {
       const { data, error } = await supabase
         .from('app_users')
         .select('id, name, role')
+        .eq('status', 'active')
         .in('role', ['admin', 'technician', 'manager'])
         .order('name', { ascending: true });
+      if (error) throw error
       setTechnicians(data || []);
     } catch (error) {
-      console.error('Error fetching personnel:', error);
+      setToast({ message: `Could not load personnel: ${error.message}`, type: 'error' });
     }
   };
 
@@ -56,15 +56,16 @@ const AttendanceTracker = () => {
     try {
       // Get month range
       const [year, monthNum] = month.split('-');
-      const startOfMonth = `${year}-${monthNum}-01`;
-      const endOfMonth = new Date(parseInt(year), parseInt(monthNum), 0).toISOString().split('T')[0];
+      const startOfMonth = `${year}-${monthNum}-01T00:00:00+05:30`;
+      const nextMonthDate = new Date(Date.UTC(parseInt(year), parseInt(monthNum), 1)).toISOString().slice(0, 10);
+      const endExclusive = `${nextMonthDate}T00:00:00+05:30`;
 
       const { data, error } = await supabase
         .from('leave_requests')
         .select('*')
         .eq('technician_id', technicianId)
         .gte('requested_at', startOfMonth)
-        .lte('requested_at', endOfMonth)
+        .lt('requested_at', endExclusive)
         .order('requested_at', { ascending: false });
 
       if (error) throw error;
@@ -75,10 +76,9 @@ const AttendanceTracker = () => {
   };
 
   const handleTechnicianChange = (techId) => {
-    console.log('Selected technician:', techId);
     setSelectedTechnician(techId);
     if (techId) {
-      const currentMonth = new Date().toISOString().slice(0, 7); // YYYY-MM
+      const currentMonth = getTodayDate().slice(0, 7)
       fetchLeavePermissionData(techId, currentMonth);
     } else {
       setLeavePermissionData([]);
@@ -91,9 +91,23 @@ const AttendanceTracker = () => {
     catch { return '' }
   }
 
+  const istDayStart = date => new Date(`${date}T00:00:00+05:30`).toISOString()
+  const istDayAfter = date => {
+    const next = new Date(`${date}T00:00:00+05:30`)
+    next.setUTCDate(next.getUTCDate() + 1)
+    return next.toISOString()
+  }
+
   // Single source of truth: read attendance sessions from checkout_logs (same as the Mark Attendance page)
   const loadFromCheckoutLogs = async (viewType) => {
-    const { data, error } = await supabase.from('checkout_logs').select('*').order('check_in_time', { ascending: false })
+    let query = supabase.from('checkout_logs').select('*').order('check_in_time', { ascending: false }).limit(1000)
+    if (viewType === 'today') {
+      const today = getTodayDate()
+      query = query.gte('check_in_time', istDayStart(today)).lt('check_in_time', istDayAfter(today))
+    } else if (viewType === 'date-range' && startDate && endDate) {
+      query = query.gte('check_in_time', istDayStart(startDate)).lt('check_in_time', istDayAfter(endDate))
+    }
+    const { data, error } = await query
     if (error) { console.error(error); setToast({ message: error.message, type: 'error' }); return [] }
     let rows = (data || [])
       .filter(r => r.check_in_time && r.technician_id !== '00000000-0000-0000-0000-000000000000')
@@ -104,11 +118,12 @@ const AttendanceTracker = () => {
         check_in_time: r.check_in_time,
         check_out_time: r.check_out_time || null,
         total_hours: r.total_hours ?? null,
+        branch: r.branch || 'HEAD_OFFICE',
         total_minutes: r.check_out_time ? calculateTotalMinutes(r.check_in_time, r.check_out_time) : null,
         checkout_type: r.check_out_time ? (r.checkout_type || 'normal') : 'pending',
         attendance_date: istDay(r.check_in_time),
       }))
-    const today = istDay(new Date().toISOString())
+    const today = getTodayDate()
     if (viewType === 'today') rows = rows.filter(r => r.attendance_date === today)
     else if (viewType === 'date-range') rows = rows.filter(r => startDate && endDate && r.attendance_date >= startDate && r.attendance_date <= endDate)
     else if (viewType === 'employee') rows = rows.filter(r => employeeId.trim() && (r.employee_id || '').includes(employeeId.trim()))

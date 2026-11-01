@@ -1,120 +1,214 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
-import { useAuth } from '../context/AuthContext'
-import { fmt12, logAction } from '../lib/utils'
-import Modal, { ModalFooter } from '../components/Modal'
+
+const EMPTY_FORM = {
+  name: '',
+  phone: '',
+  email: '',
+  password: '',
+  role: 'technician',
+  area: 'ALL',
+}
+
+async function getFunctionErrorMessage(error) {
+  if (error?.name === 'FunctionsFetchError') {
+    const cause = error.context?.message
+    return `Could not reach the team-account Edge Function${cause ? ` (${cause})` : ''}. Check your internet connection and confirm this app uses the same Supabase project where "create-team-user" is deployed. If it is not deployed yet, deploy it with: supabase functions deploy create-team-user`
+  }
+
+  if (error?.name === 'FunctionsRelayError') {
+    return 'Supabase could not connect to the team-account Edge Function. Check the function deployment and its Supabase logs.'
+  }
+
+  if (error?.name === 'FunctionsHttpError' && error.context instanceof Response) {
+    if (error.context.status === 404) {
+      return 'The team-account Edge Function is not deployed in this Supabase project. Deploy it with: supabase functions deploy create-team-user'
+    }
+
+    try {
+      const body = await error.context.clone().json()
+      if (body?.error) return body.error
+    } catch {
+      // The response body may not be JSON; use the HTTP status below.
+    }
+    return `The team-account Edge Function returned HTTP ${error.context.status}. Check its Supabase logs.`
+  }
+
+  return error?.message || 'An unexpected error occurred.'
+}
 
 export default function Users() {
-  const { user }          = useAuth()
   const [users, setUsers] = useState([])
-  const [modal, setModal] = useState(null)
-  const [form, setForm]   = useState({ name:'', phone:'', password:'', role:'technician', area:'', status:'active' })
-  const isMgr = user.role === 'manager'
+  const [loading, setLoading] = useState(true)
+  const [creating, setCreating] = useState(false)
+  const [showForm, setShowForm] = useState(false)
+  const [form, setForm] = useState(EMPTY_FORM)
+  const [error, setError] = useState('')
+  const [success, setSuccess] = useState('')
 
-  useEffect(() => { load() }, [])
-  async function load() {
-    const { data } = await supabase.from('app_users').select('*').order('role').order('name')
-    setUsers(data||[])
-  }
+  const load = useCallback(async () => {
+    setLoading(true)
+    setError('')
+    const { data, error: loadError } = await supabase
+      .from('app_users')
+      .select('id, name, phone, email, role, area, status, created_at')
+      .order('role')
+      .order('name')
 
-  async function save() {
-    if (!form.name || !form.phone) return
-    if (modal === 'add') {
-      await supabase.from('app_users').insert({ ...form })
-      await logAction(user, 'settings', `New user added: ${form.name} (${form.role})`)
+    if (loadError) {
+      setError(loadError.message)
+      setUsers([])
     } else {
-      await supabase.from('app_users').update({ ...form }).eq('id', modal.id)
-      await logAction(user, 'settings', `User updated: ${form.name}`)
+      setUsers(data || [])
     }
-    setModal(null); load()
+    setLoading(false)
+  }, [])
+
+  useEffect(() => { void load() }, [load])
+
+  const setField = (field) => (event) => {
+    setForm(current => ({ ...current, [field]: event.target.value }))
   }
 
-  async function toggleStatus(u) {
-    const newStatus = u.status==='active' ? 'inactive' : 'active'
-    await supabase.from('app_users').update({ status: newStatus }).eq('id', u.id)
-    await logAction(user, 'settings', `User ${u.name} set to ${newStatus}`)
-    load()
+  const createUser = async (event) => {
+    event.preventDefault()
+    setError('')
+    setSuccess('')
+    setCreating(true)
+
+    try {
+      const { data, error: createError } = await supabase.functions.invoke('create-team-user', {
+        body: {
+          name: form.name.trim(),
+          phone: form.phone.trim(),
+          email: form.email.trim(),
+          password: form.password,
+          role: form.role,
+          area: form.area.trim() || 'ALL',
+        },
+      })
+
+      if (createError) {
+        setError(`Unable to create team account: ${await getFunctionErrorMessage(createError)}`)
+        return
+      }
+      if (data?.error) {
+        setError(`Unable to create team account: ${data.error}`)
+        return
+      }
+
+      setSuccess(`${form.role} account created. Share the temporary password securely.`)
+      setForm(EMPTY_FORM)
+      setShowForm(false)
+      await load()
+    } catch (createError) {
+      setError(`Unable to create team account: ${await getFunctionErrorMessage(createError)}`)
+    } finally {
+      setCreating(false)
+    }
   }
 
   return (
     <div className="p-2 sm:p-4">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-4 mb-4">
-        <h1 className="page-title mb-0 text-2xl sm:text-3xl">Users</h1>
-        {isMgr && (
-          <button className="btn-primary btn-sm rounded-lg px-3 py-1.5 text-xs sm:text-sm whitespace-nowrap"
-            onClick={()=>{ setForm({name:'',phone:'',password:'',role:'technician',area:'',status:'active'}); setModal('add') }}>
-            + Add user
+      <div className="flex items-center justify-between gap-3 mb-4">
+        <h1 className="page-title mb-0 text-2xl sm:text-3xl">Team accounts</h1>
+        <div className="flex gap-2">
+          <button className="btn btn-sm" onClick={load} disabled={loading || creating}>
+            {loading ? 'Loading…' : 'Refresh'}
           </button>
-        )}
+          <button
+            className="btn btn-sm"
+            onClick={() => { setShowForm(value => !value); setError(''); setSuccess('') }}
+            disabled={creating}
+          >
+            {showForm ? 'Cancel' : 'Add user'}
+          </button>
+        </div>
       </div>
 
-      <div className="hidden md:block bg-white border border-gray-100 rounded-xl overflow-hidden">
-        <table className="w-full text-xs">
-          <thead><tr>
-            <th className="th">Name</th><th className="th">Phone</th>
-            {/* Passwords: manager sees plain text, admin sees dots */}
-            <th className="th">Password</th>
-            <th className="th">Role</th><th className="th">Area</th><th className="th">Status</th>
-            {isMgr && <th className="th">Actions</th>}
-          </tr></thead>
-          <tbody>
-            {users.map(u=>(
-              <tr key={u.id} className="hover:bg-gray-50">
-                <td className="td font-medium">{u.name}</td>
-                <td className="td">{u.phone}</td>
-                <td className="td">
-                  {isMgr
-                    ? <code className="bg-gray-100 px-2 py-0.5 rounded text-xs">{u.password}</code>
-                    : <span className="text-gray-400 tracking-widest">••••••••</span>}
-                </td>
-                <td className="td"><span className={`badge role-${u.role}`}>{u.role}</span></td>
-                <td className="td text-gray-500">{u.area||'ALL'}</td>
-                <td className="td">
-                  <span className={`badge ${u.status==='active'?'badge-ok':'badge-danger'}`}>{u.status}</span>
-                </td>
-                {isMgr && (
-                  <td className="td">
-                    <div className="flex gap-1">
-                      <button className="btn btn-sm" onClick={()=>{ setForm({...u}); setModal(u) }}>Edit</button>
-                      <button className={`btn btn-sm ${u.status==='active'?'text-red-500 border-red-200':'text-green-600 border-green-200'}`}
-                        onClick={()=>toggleStatus(u)}>
-                        {u.status==='active'?'Deactivate':'Activate'}
-                      </button>
-                    </div>
-                  </td>
-                )}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <p className="mb-4 rounded-lg border border-cyan-100 bg-cyan-50 p-3 text-sm text-cyan-900">
+        Create team accounts with an email, phone number, or both. Passwords are handled by Supabase Auth and are never stored in the profile table.
+      </p>
 
-      {modal && isMgr && (
-        <Modal title={modal==='add'?'Add user':'Edit user'} onClose={()=>setModal(null)}>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <div><label className="label">Name</label><input className="input" value={form.name} onChange={e=>setForm(f=>({...f,name:e.target.value}))}/></div>
-            <div><label className="label">Phone</label><input className="input" value={form.phone} onChange={e=>setForm(f=>({...f,phone:e.target.value}))}/></div>
-            <div><label className="label">Password</label><input className="input" value={form.password} onChange={e=>setForm(f=>({...f,password:e.target.value}))}/></div>
-            <div><label className="label">Role</label>
-              <select className="input" value={form.role} onChange={e=>setForm(f=>({...f,role:e.target.value}))}>
-                <option value="technician">Technician</option>
-                <option value="admin">Admin</option>
-                <option value="manager">Manager</option>
-              </select>
-            </div>
-            <div><label className="label">Area</label><input className="input" value={form.area} onChange={e=>setForm(f=>({...f,area:e.target.value}))}/></div>
-            <div><label className="label">Status</label>
-              <select className="input" value={form.status} onChange={e=>setForm(f=>({...f,status:e.target.value}))}>
-                <option value="active">Active</option>
-                <option value="inactive">Inactive</option>
-              </select>
-            </div>
+      {error && <p role="alert" className="mb-4 rounded bg-red-50 p-3 text-sm text-red-700">{error}</p>}
+      {success && <p role="status" className="mb-4 rounded bg-green-50 p-3 text-sm text-green-700">{success}</p>}
+
+      {showForm && (
+        <form onSubmit={createUser} className="mb-5 grid gap-3 rounded-xl border border-gray-200 bg-white p-4 sm:grid-cols-2">
+          <label className="text-sm font-medium text-gray-700">
+            Name
+            <input className="input mt-1 w-full" value={form.name} onChange={setField('name')} required maxLength={100} autoComplete="name" />
+          </label>
+          <label className="text-sm font-medium text-gray-700">
+            Role
+            <select className="input mt-1 w-full" value={form.role} onChange={setField('role')}>
+              <option value="admin">Admin</option>
+              <option value="manager">Manager</option>
+              <option value="technician">Technician</option>
+            </select>
+          </label>
+          <label className="text-sm font-medium text-gray-700">
+            Phone number
+            <input className="input mt-1 w-full" type="tel" value={form.phone} onChange={setField('phone')} placeholder="+91 9384149660" autoComplete="tel" />
+          </label>
+          <label className="text-sm font-medium text-gray-700">
+            Email address
+            <input className="input mt-1 w-full" type="email" value={form.email} onChange={setField('email')} placeholder="user@example.com" autoComplete="email" />
+          </label>
+          <label className="text-sm font-medium text-gray-700">
+            Temporary password
+            <input className="input mt-1 w-full" type="password" value={form.password} onChange={setField('password')} required minLength={6} maxLength={128} autoComplete="new-password" />
+            <span className="mt-1 block text-xs font-normal text-gray-500">Use at least 6 characters. Share it securely and have the user change it after signing in.</span>
+          </label>
+          <label className="text-sm font-medium text-gray-700">
+            Area
+            <input className="input mt-1 w-full" value={form.area} onChange={setField('area')} placeholder="ALL" maxLength={100} />
+          </label>
+          <p className="text-xs text-gray-500 sm:col-span-2">Enter at least one sign-in identifier: phone or email. Phone sign-in requires the Phone provider to be enabled in Supabase.</p>
+          <div className="flex justify-end sm:col-span-2">
+            <button type="submit" className="btn btn-primary" disabled={creating}>
+              {creating ? 'Creating…' : 'Create account'}
+            </button>
           </div>
-          <ModalFooter>
-            <button className="btn" onClick={()=>setModal(null)}>Cancel</button>
-            <button className="btn-primary rounded-lg px-4 py-1.5 text-sm" onClick={save}>Save</button>
-          </ModalFooter>
-        </Modal>
+        </form>
+      )}
+
+      {loading && <p className="text-sm text-gray-500">Loading team accounts…</p>}
+      {!loading && !error && users.length === 0 && (
+        <p className="rounded-lg border border-gray-200 bg-white p-4 text-sm text-gray-500">
+          No team profiles yet. Add an account to get started.
+        </p>
+      )}
+
+      {!loading && users.length > 0 && (
+        <div className="overflow-x-auto rounded-xl border border-gray-100 bg-white">
+          <table className="w-full text-xs">
+            <thead><tr>
+              <th className="th">Name</th>
+              <th className="th">Phone</th>
+              <th className="th">Email</th>
+              <th className="th">Role</th>
+              <th className="th">Area</th>
+              <th className="th">Status</th>
+            </tr></thead>
+            <tbody>
+              {users.map(user => (
+                <tr key={user.id} className="hover:bg-gray-50">
+                  <td className="td font-medium">{user.name}</td>
+                  <td className="td">{user.phone || '—'}</td>
+                  <td className="td">{user.email || '—'}</td>
+                  <td className="td"><span className={`badge role-${user.role}`}>{user.role}</span></td>
+                  <td className="td text-gray-500">{user.area || 'ALL'}</td>
+                  <td className="td">
+                    <span className={`badge ${user.status === 'active' ? 'badge-ok' : 'badge-danger'}`}>
+                      {user.status}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </div>
   )

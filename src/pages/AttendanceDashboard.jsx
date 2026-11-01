@@ -74,7 +74,7 @@ const AttendanceDashboard = ({ userRole = 'admin' }) => {
       setSummary(summary);
     } catch (error) {
       setToast({
-        message: 'Error loading dashboard data',
+        message: `Error loading dashboard data: ${error.message}`,
         type: 'error',
       });
     } finally {
@@ -89,7 +89,7 @@ const AttendanceDashboard = ({ userRole = 'admin' }) => {
       setDailyAttendance(data || []);
     } catch (error) {
       setToast({
-        message: 'Error loading daily attendance',
+        message: `Error loading daily attendance: ${error.message}`,
         type: 'error',
       });
     } finally {
@@ -106,7 +106,7 @@ const AttendanceDashboard = ({ userRole = 'admin' }) => {
       setDailyAttendance(data || []);
     } catch (error) {
       setToast({
-        message: 'Error loading attendance for selected date',
+        message: `Error loading attendance for selected date: ${error.message}`,
         type: 'error',
       });
     } finally {
@@ -210,7 +210,7 @@ const AttendanceDashboard = ({ userRole = 'admin' }) => {
 
             <div className="bg-white rounded-lg shadow-lg p-6 border-t-4 border-orange-500">
               <div className="text-3xl font-bold text-orange-600">
-                {summary.total_hours_worked || '0h'}
+                {formatDuration(Math.round(Number(summary.total_hours_worked || 0) * 60))}
               </div>
               <p className="text-gray-600 mt-2">Total Hours Today</p>
               <p className="text-xs text-gray-400 mt-1">Aggregated work time</p>

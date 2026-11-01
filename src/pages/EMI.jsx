@@ -4,7 +4,6 @@ import { useAuth } from '../context/AuthContext'
 import { fmtM, fmt12, fmtD } from '../lib/utils'
 import Modal, { ModalFooter } from '../components/Modal'
 import { format, startOfMonth, endOfMonth, getDaysInMonth, getDay, subMonths, addMonths } from 'date-fns'
-import spagImage from '../images/spag-image.png'
 import { buildInvoiceHTML, ensureInvoiceNo, inrMoney, computeEmiDues, fetchInvoicePayments, buildPaymentBreakdown, resolveCabinetName } from '../lib/invoice'
 
 export default function EMI() {
@@ -198,10 +197,9 @@ export default function EMI() {
     
     // Assume 30 days between each due payment
     const daysBetweenDues = 30
-    const lastPaymentNum = payments.length
-    const nextDueNum = lastPaymentNum + 1
-    
-    if (nextDueNum <= 3) {
+    const nextDueNum = getEMIDues(customer).details.find(due => due.status !== 'paid')?.number
+
+    if (nextDueNum) {
       const nextDueDate = new Date(firstPaymentDate)
       nextDueDate.setDate(nextDueDate.getDate() + (daysBetweenDues * (nextDueNum - 1)))
       const daysUntilDue = Math.ceil((nextDueDate - today) / (1000 * 60 * 60 * 24))
@@ -273,11 +271,9 @@ export default function EMI() {
       completed_by_name: newPendingAmount <= 0 ? user.name : null,
     }).eq('id', serviceCall.id)
     
-    // Build the payment timestamp from the chosen date (keeping the current time-of-day)
-    const n = new Date()
-    const timePart = `${String(n.getHours()).padStart(2,'0')}:${String(n.getMinutes()).padStart(2,'0')}:${String(n.getSeconds()).padStart(2,'0')}`
-    const istToday = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(n)
-    const loggedAt = new Date(`${date || istToday}T${timePart}`).toISOString()
+    // Store the selected calendar date at midnight IST so it displays unchanged on the bill.
+    const istToday = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
+    const loggedAt = new Date(`${date || istToday}T00:00:00+05:30`).toISOString()
 
     const custMobile = customers.find(c => c.id === customerId)?.mobile || ''
     await supabase.from('update_log').insert({
@@ -291,7 +287,7 @@ export default function EMI() {
     loadData()
   }
 
-  // Download an EMI bill — same SPAG template as the Customers page, with an
+  // Download an EMI bill using the shared H2O template, with an
   // EMI breakdown showing Initial Paid, each Due (paid / remaining) and the
   // Balance still to pay. Custom partial payments are reflected automatically.
   async function downloadBill(customer) {
@@ -327,7 +323,6 @@ export default function EMI() {
       const dateStr = new Date((invDate || new Date().toISOString().split('T')[0]) + 'T00:00:00')
         .toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })
       const html = buildInvoiceHTML({
-        logo:       new URL(spagImage, document.baseURI).href,
         invNo, dateStr,
         isPaid:     pending <= 0,
         custName:   customer.name || '',
@@ -340,6 +335,8 @@ export default function EMI() {
       const w = window.open('', '_blank')
       if (!w) { alert('Please allow pop-ups for this site to download the bill.'); return }
       w.document.write(html); w.document.close()
+    } catch (error) {
+      alert(`Could not generate EMI invoice: ${error.message}`)
     } finally {
       setBillBusy(null)
     }
@@ -471,7 +468,6 @@ export default function EMI() {
                 <th className="th">Purchase Date</th>
                 <th className="th">Due 1 (₹)</th>
                 <th className="th">Due 2 (₹)</th>
-                <th className="th">Due 3 (₹)</th>
                 <th className="th">Status</th>
                 <th className="th">Notes</th>
                 <th className="th">Bill</th>
@@ -524,7 +520,6 @@ export default function EMI() {
                     <td className={`td font-medium ${timelineColor}`}>{timelineDisplay}</td>
                     <td className={`td font-semibold ${1 > emi.installments ? 'bg-gray-50 text-gray-300' : emi.due1 ? 'bg-orange-50 cursor-pointer hover:bg-orange-100' : 'bg-green-100 text-green-600'}`} onClick={() => emi.due1 && setCollectedModal({customerId: customer.id, customerName: customer.name, mobile: customer.mobile, dueNumber: 1, dueAmount: emi.due1, amount: emi.due1})}>{1 > emi.installments ? '—' : emi.due1 ? fmtM(emi.due1) : '✓'}</td>
                     <td className={`td font-semibold ${2 > emi.installments ? 'bg-gray-50 text-gray-300' : emi.due2 ? 'bg-yellow-50 cursor-pointer hover:bg-yellow-100' : 'bg-green-100 text-green-600'}`} onClick={() => emi.due2 && setCollectedModal({customerId: customer.id, customerName: customer.name, mobile: customer.mobile, dueNumber: 2, dueAmount: emi.due2, amount: emi.due2})}>{2 > emi.installments ? '—' : emi.due2 ? fmtM(emi.due2) : '✓'}</td>
-                    <td className={`td font-semibold ${3 > emi.installments ? 'bg-gray-50 text-gray-300' : emi.due3 ? 'bg-red-50 cursor-pointer hover:bg-red-100' : 'bg-green-100 text-green-600'}`} onClick={() => emi.due3 && setCollectedModal({customerId: customer.id, customerName: customer.name, mobile: customer.mobile, dueNumber: 3, dueAmount: emi.due3, amount: emi.due3})}>{3 > emi.installments ? '—' : emi.due3 ? fmtM(emi.due3) : '✓'}</td>
                     <td className="td">
                       <span className={`badge ${emi.unpaidCount === 0 ? 'badge-success' : 'badge-warn'} text-xs`}>{emi.unpaidCount === 0 ? 'Complete' : `${emi.unpaidCount} Pending`}</span>
                     </td>
@@ -634,17 +629,6 @@ export default function EMI() {
                     ) : (
                       <div className="flex justify-between items-center text-sm">
                         <span className="text-gray-600">Due 2:</span>
-                        <span className="font-bold bg-green-100 text-green-700 px-2 py-1 rounded">✓ Paid</span>
-                      </div>
-                    ))}
-                    {3 <= emi.installments && (emi.due3 ? (
-                      <div className="flex justify-between items-center text-sm">
-                        <span className="text-gray-600">Due 3:</span>
-                        <span className="font-bold bg-red-100 text-red-700 px-2 py-1 rounded cursor-pointer hover:bg-red-200" onClick={() => setCollectedModal({customerId: customer.id, customerName: customer.name, mobile: customer.mobile, dueNumber: 3, dueAmount: emi.due3, amount: emi.due3})}>{fmtM(emi.due3)}</span>
-                      </div>
-                    ) : (
-                      <div className="flex justify-between items-center text-sm">
-                        <span className="text-gray-600">Due 3:</span>
                         <span className="font-bold bg-green-100 text-green-700 px-2 py-1 rounded">✓ Paid</span>
                       </div>
                     ))}

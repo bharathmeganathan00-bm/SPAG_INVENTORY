@@ -29,6 +29,7 @@ const PAUSE_TYPES = [
 export default function TechTracker() {
   const { user }           = useAuth()
   const [jobs, setJobs]    = useState([])
+  const [claimingJobId, setClaimingJobId] = useState(null)
   const [allTechs, setAllTechs] = useState([])
   const [extraReqs, setEx] = useState([])
   const [customers, setCustomers] = useState([])
@@ -63,8 +64,8 @@ export default function TechTracker() {
 
   async function loadAll() {
     const jQ = isTech
-      ? supabase.from('jobs').select('*,zones(name,color)').eq('assigned_to', user.id).order('created_at',{ascending:false})
-      : supabase.from('jobs').select('*,zones(name,color)').order('created_at',{ascending:false})
+      ? supabase.from('jobs').select('*').or(`assigned_to.eq.${user.id},and(assigned_to.is.null,status.eq.pending)`).order('created_at',{ascending:false})
+      : supabase.from('jobs').select('*').order('created_at',{ascending:false})
     const [j, ex, c, t, pauses] = await Promise.all([
       jQ,
       supabase.from('extra_hours_requests').select('*').eq('status','pending'),
@@ -100,10 +101,35 @@ export default function TechTracker() {
     const active = jobs.find(j=>j.assigned_to===user.id&&j.status==='active')
     if (active) { alert('You already have an active job. Complete it first.'); return }
     const now = new Date().toISOString()
-    await supabase.from('jobs').update({ status:'active', start_time: now }).eq('id', job.id)
-    await supabase.from('job_time_log').insert({ job_id: job.id, event:'job_accepted', event_time: now, by_name: user.name, by_role: user.role })
+    const assignedTo = job.assigned_to || user.id
+    const { data, error } = await supabase.from('jobs')
+      .update({ status:'active', start_time: now })
+      .eq('id', job.id)
+      .eq('assigned_to', assignedTo)
+      .eq('status', 'pending')
+      .select('id')
+      .maybeSingle()
+    if (error) { alert(`Could not accept job: ${error.message}`); return }
+    if (!data) { alert('This job is no longer available. Refreshing the list.'); await loadAll(); return }
+    const { error: historyError } = await supabase.from('job_time_log').insert({
+      job_id: job.id, event:'job_accepted', event_time: now, by_name: user.name, by_role: user.role
+    })
+    if (historyError) { alert(`Job started, but its history could not be saved: ${historyError.message}`) }
     await logAction(user, 'job', `Job accepted by ${user.name} — ${job.customer_name} (${job.service_type})`)
     loadAll()
+  }
+
+  async function claimGeneralJob(job) {
+    setClaimingJobId(job.id)
+    try {
+      const { error } = await supabase.rpc('claim_general_job', { p_job_id: job.id })
+      if (error) throw error
+      await loadAll()
+    } catch (error) {
+      alert(`Could not claim job: ${error.message}`)
+    } finally {
+      setClaimingJobId(null)
+    }
   }
 
   async function startTravel(job) {
@@ -219,16 +245,43 @@ export default function TechTracker() {
       compForm.problems_faced ? `Issues: ${compForm.problems_faced}` : null,
     ].filter(Boolean).join(' | ')
 
-    // Only update columns that exist in jobs table
-    await supabase.from('jobs').update({
+    const asNumberOrNull = value => value === '' || value === null ? null : Number(value)
+    const completionReport = {
+      ...compForm,
+      cash_collected: Number(compForm.cash_collected) || 0,
+      as_balls_added: Number(compForm.as_balls_added) || 0,
+    }
+    const { error: completionError } = await supabase.from('jobs').update({
       status:'completed',
       end_time: now,
       total_duration_minutes: totalMins,
+      services_done: compForm.services_done,
+      components_installed: compForm.components_installed,
+      spares_used: compForm.spares_used,
+      tds_raw_water: asNumberOrNull(compForm.tds_raw_water),
+      tds_permeate: asNumberOrNull(compForm.tds_permeate),
+      pump_pressure_before: asNumberOrNull(compForm.pump_pressure_before),
+      pump_pressure_after: asNumberOrNull(compForm.pump_pressure_after),
+      flow_rate_before: asNumberOrNull(compForm.flow_rate_before),
+      flow_rate_after: asNumberOrNull(compForm.flow_rate_after),
+      spun_cleaned: compForm.spun_cleaned,
+      spun_replaced: compForm.spun_replaced,
+      tank_cleaned: compForm.tank_cleaned,
+      as_balls_added: Number(compForm.as_balls_added) || 0,
+      permeate_quality: compForm.permeate_quality || null,
+      problems_faced: compForm.problems_faced,
+      cash_collected: Number(compForm.cash_collected) || 0,
+      tech_sign_name: compForm.tech_sign_name,
+      completion_report: completionReport,
       notes: job.notes ? `${job.notes} | Report: ${reportSummary}` : `Report: ${reportSummary}`
     }).eq('id', job.id)
+    if (completionError) {
+      alert(`Could not save the job report: ${completionError.message}`)
+      return
+    }
     
     // Store detailed service report in job_time_log
-    await supabase.from('job_time_log').insert({
+    const { error: historyError } = await supabase.from('job_time_log').insert({
       job_id: job.id, 
       event:'job_completed', 
       event_time: now,
@@ -236,6 +289,9 @@ export default function TechTracker() {
       by_role: user.role,
       notes: reportSummary
     })
+    if (historyError) {
+      alert(`Job completed, but its history could not be saved: ${historyError.message}`)
+    }
     
     await logAction(user, 'job', `Job completed — ${job.customer_name} (${job.service_type}) — ${Math.floor(totalMins/60)}h ${totalMins%60}m`)
     setCompleteModal(null); setCompForm(null)
@@ -288,6 +344,7 @@ export default function TechTracker() {
     if (isTech) {
       return jobs.filter(j =>
         ['pending','active','paused','extra_hrs_requested','flagged'].includes(j.status) ||
+        (j.status === 'pending' && j.assigned_to === null) ||
         (j.status === 'completed' && isToday(j.end_time || j.created_at))
       )
     }
@@ -379,9 +436,8 @@ export default function TechTracker() {
                   <div className="font-medium">{job.customer_name}</div>
                   <div className="text-xs text-gray-500">{job.customer_location}</div>
                   {isMgr && job.service_type && <div className="text-xs bg-blue-50 text-blue-700 mt-1 px-2 py-0.5 rounded w-fit">📋 {job.service_type}</div>}
-                  <div className="text-xs text-gray-500 mt-1">Technician: <strong>{job.assigned_to_name||'Unassigned'}</strong></div>
+                  <div className="text-xs text-gray-500 mt-1">Technician: <strong>{job.assigned_to_name || (job.assigned_to ? 'Assigned' : 'General — open to claim')}</strong></div>
                   <div className="text-xs text-gray-500">Mobile: <strong>{job.customer_id ? customers.find(c=>c.id===job.customer_id)?.mobile : customers.find(c=>c.name===job.customer_name)?.mobile || '—'}</strong></div>
-                  <div className="flex items-center gap-1 mt-0.5">{job.zones && <><span className="w-2 h-2 rounded-full" style={{background:job.zones.color}}/><span className="text-xs text-gray-500">{job.zones.name}</span></>}</div>
                 </div>
                 <div className="text-right">
                   <span className={`font-medium text-sm ${statusColor[job.status]||'text-gray-600'}`}>
@@ -425,9 +481,15 @@ export default function TechTracker() {
                 </div>
               )}
 
-              {canAct && !isCompleted && (
+              {(canAct || (isTech && job.status==='pending' && !job.assigned_to)) && !isCompleted && (
                 <div className="flex gap-2 flex-wrap">
-                  {job.status==='pending' && ((isTech && job.assigned_to===user.id) || isMgr) && (
+                  {isTech && job.status==='pending' && !job.assigned_to && (
+                    <button className="btn-primary btn-sm rounded-lg" disabled={claimingJobId===job.id}
+                      onClick={event=>{event.stopPropagation(); claimGeneralJob(job)}}>
+                      {claimingJobId===job.id ? 'Claiming…' : 'Claim general job'}
+                    </button>
+                  )}
+                  {job.status==='pending' && (job.assigned_to===user.id || (isMgr && job.assigned_to)) && (
                     <button className="btn-primary btn-sm rounded-lg" onClick={()=>acceptJob(job)}>Accept job</button>
                   )}
                   {job.status==='active' && (
@@ -733,8 +795,7 @@ export default function TechTracker() {
               <div><span className="text-gray-500">Mobile:</span> <strong>{detailJob.customer_id ? customers.find(c=>c.id===detailJob.customer_id)?.mobile : customers.find(c=>c.name===detailJob.customer_name)?.mobile || 'Not found'}</strong></div>
               <div><span className="text-gray-500">Location:</span> <strong>{detailJob.customer_location||'—'}</strong></div>
               <div><span className="text-gray-500">Service type:</span> <strong>{detailJob.service_type||'—'}</strong></div>
-              <div><span className="text-gray-500">Technician:</span> <strong>{detailJob.assigned_to_name||'Unassigned'}</strong></div>
-              <div><span className="text-gray-500">Zone:</span> {detailJob.zones && <><span className="w-2 h-2 rounded-full inline-block" style={{background:detailJob.zones.color}}/> {detailJob.zones.name}</>}</div>
+              <div><span className="text-gray-500">Technician:</span> <strong>{detailJob.assigned_to_name || (detailJob.assigned_to ? 'Assigned' : 'General — open to claim')}</strong></div>
               <div><span className="text-gray-500">Status:</span> <span className={`font-medium ${statusColor[detailJob.status]||'text-gray-600'}`}>{detailJob.status}</span></div>
               <div><span className="text-gray-500">Hours allowed:</span> <strong>{detailJob.working_hours_allowed + (detailJob.extra_hours_approved||0)}h</strong></div>
               {detailJob.long_distance && <div className="col-span-2"><span className="badge badge-warn">Long distance</span></div>}

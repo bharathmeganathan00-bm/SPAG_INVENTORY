@@ -5,7 +5,6 @@ import Modal, { ModalFooter } from '../components/Modal'
 
 export default function JobHistory() {
   const [jobs, setJobs] = useState([])
-  const [zones, setZones] = useState([])
   const [customers, setCustomers] = useState([])
   const [search, setSearch] = useState('')
   const [detailModal, setDetail] = useState(null)
@@ -17,15 +16,12 @@ export default function JobHistory() {
     const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000)
     const { data } = await supabase
       .from('jobs')
-      .select('*,zones(name,color)')
+      .select('*')
       .eq('status', 'completed')
       .not('end_time', 'is', null)
       .lt('end_time', sevenDaysAgo.toISOString())
       .order('end_time', { ascending: false })
     setJobs(data || [])
-
-    const { data: z } = await supabase.from('zones').select('*')
-    setZones(z || [])
 
     const { data: c } = await supabase.from('customers').select('name,mobile')
     setCustomers(c || [])
@@ -90,7 +86,7 @@ export default function JobHistory() {
       <div className="bg-white border border-gray-100 rounded-xl overflow-hidden overflow-x-auto">
         <table className="w-full text-xs min-w-max">
           <thead><tr>
-            <th className="th">Customer</th><th className="th">Mobile</th><th className="th">Zone</th><th className="th">Technician</th>
+            <th className="th">Customer</th><th className="th">Mobile</th><th className="th">Technician</th>
             <th className="th">Service type</th><th className="th">Hours</th>
             <th className="th">Completed</th><th className="th"></th>
           </tr></thead>
@@ -102,9 +98,6 @@ export default function JobHistory() {
                   <div className="text-gray-400">{j.customer_location}</div>
                 </td>
                 <td className="td text-gray-600">{customers.find(c=>c.name===j.customer_name)?.mobile || '—'}</td>
-                <td className="td">
-                  {j.zones && <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full" style={{background:j.zones.color}}/>{j.zones.name}</span>}
-                </td>
                 <td className="td font-medium">{j.assigned_to_name||'—'}</td>
                 <td className="td"><span className="badge badge-gray">{j.service_type}</span></td>
                 <td className="td">

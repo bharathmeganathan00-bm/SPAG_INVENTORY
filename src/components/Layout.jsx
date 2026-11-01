@@ -3,7 +3,6 @@ import { useAuth } from '../context/AuthContext'
 import { useBusiness } from '../context/BusinessContext'
 import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
-import spagImage from '../images/spag-image.png'
 
 const NAV = [
   { to:'/',            label:'Dashboard',    icon:'▦', roles:['admin','manager','technician'] },
@@ -14,23 +13,19 @@ const NAV = [
   { to:'/zones',       label:'Zones',        icon:'◎', roles:['admin','manager'] },
   { to:'/jobs',        label:'Jobs',         icon:'✎', roles:['admin','manager','technician'] },
   { to:'/tracker',     label:'Tech Tracker', icon:'⊙', roles:['admin','manager','technician'] },
-  { to:'/bagstock',    label:'Bag Stock',    icon:'◫', roles:['admin','manager','technician'] },
   { to:'/analytics',   label:'Analytics',    icon:'◉', roles:['manager'] },
-  { to:'/product',     label:'Product',      icon:'◈', roles:['admin','manager','technician'] },
   { to:'/customers',   label:'Customers',    icon:'👥', roles:['admin','manager','technician'] },
   { to:'/emi',         label:'EMI',          icon:'💳', roles:['admin','manager'] },
-  { to:'/online',      label:'Online Orders',icon:'🛒', roles:['admin','manager','technician'] },
   { to:'/updates',     label:'Updates',      icon:'◑', roles:['admin','manager'] },
   { to:'/users',       label:'Users',        icon:'👤', roles:['admin','manager'] },
   { to:'/jobhistory',  label:'Job History',  icon:'📋', roles:['admin','manager'] },
   { to:'/jobreports',  label:'Job Reports',  icon:'📊', roles:['admin','manager'] },
-  { to:'/servicecalls',label:'Service Calls',icon:'☎', roles:['admin','manager'] },
   { to:'/attendance-tracker',label:'📊 Attendance',icon:'📈', roles:['admin','manager'] },
 ]
 
 // Pages where the B2C/B2B mode is irrelevant — hide the top-right business badge there.
 const HIDE_BUSINESS_BADGE = new Set([
-  '/leave-permission', '/enquiry', '/zones', '/jobs', '/tracker', '/bagstock',
+  '/leave-permission', '/enquiry', '/zones', '/jobs', '/tracker',
 ])
 
 export default function Layout() {
@@ -65,8 +60,8 @@ export default function Layout() {
     <>
       <div className="px-4 py-3 border-b border-gray-100">
         <div className="flex items-center gap-2 mb-2">
-          <img src={spagImage} alt="SPAG" className="w-6 h-6 object-contain" />
-          <div className="font-medium text-sm">RO Inventory</div>
+          <div className="w-7 h-7 rounded-lg bg-cyan-600 text-white font-bold text-xs flex items-center justify-center">H2O</div>
+          <div className="font-medium text-sm">H2O Water Purifier</div>
         </div>
         <div className="text-xs text-gray-500 mt-0.5">{user.name}</div>
         <span className={`badge role-${user.role} mt-1 text-xs`}>{user.role}</span>
@@ -132,7 +127,7 @@ export default function Layout() {
         {/* Mobile top bar */}
         <div className="md:hidden flex items-center gap-3 px-4 py-3 bg-white border-b border-gray-100">
           <button onClick={() => setMobileOpen(true)} className="text-gray-600 text-xl">☰</button>
-          <span className="font-medium text-sm">RO Inventory</span>
+          <span className="font-medium text-sm">H2O Water Purifier</span>
           {!HIDE_BUSINESS_BADGE.has(pathname) && (
             <span className={`badge ${isB2C?'badge-b2c':'badge-b2b'} ml-auto`}>{isB2C?'B2C':'B2B'}</span>
           )}

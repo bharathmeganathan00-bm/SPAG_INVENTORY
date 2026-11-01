@@ -12,7 +12,7 @@ create table if not exists public.emi_plans (
   service_call_id uuid,                                  -- optional link to the originating sale
   total_amount    numeric(12,2) not null default 0,      -- full purchase value
   initial_amount  numeric(12,2) not null default 0,      -- down payment at purchase
-  installments    int           not null default 3,      -- number of EMIs the balance is split into
+  installments    int           not null default 2,      -- number of EMIs the balance is split into
   status          text          not null default 'active'
                     check (status in ('active','completed','cancelled')),
   notes           text          default '',
