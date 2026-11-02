@@ -422,7 +422,7 @@ export default function TechTracker() {
           const mins = job.start_time ? elapsedMins(job.start_time) : 0
           const allowedMins = (job.working_hours_allowed + (job.extra_hours_approved||0)) * 60
           const pct = allowedMins > 0 ? Math.min(100, Math.round(mins/allowedMins*100)) : 0
-          const barCol = pct>=100?'#EF4444':pct>=80?'#F59E0B':'#185FA5'
+          const barCol = pct>=100?'#EF4444':pct>=80?'#F59E0B':'#0B8284'
           const canAct = job.assigned_to === user.id || isMgr
           const isCompleted = job.status === 'completed'
           const isPaused = job.status === 'paused'

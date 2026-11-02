@@ -12,10 +12,10 @@ export default function Zones() {
   const [modal, setModal] = useState(null)  // 'add' | {zone}
   const [assignModal, setAssignModal] = useState(null) // {zone}
   const [selTech, setSelTech] = useState('')
-  const [form, setForm]   = useState({ name:'', description:'', color:'#185FA5', km_from_kpm:0 })
+  const [form, setForm]   = useState({ name:'', description:'', color:'#0B8284', km_from_kpm:0 })
   const isMgr = user.role === 'manager'
 
-  const COLORS = ['#185FA5','#059669','#854F0B','#534AB7','#993C1D','#3B6D11','#BA7517','#0C447C','#712B13']
+  const COLORS = ['#0B8284','#059669','#854F0B','#534AB7','#993C1D','#3B6D11','#BA7517','#0C3032','#712B13']
 
   useEffect(() => { loadAll() }, [])
 
@@ -65,7 +65,7 @@ export default function Zones() {
   }
 
   function openEdit(z) {
-    setForm({ name:z.name, description:z.description||'', color:z.color||'#185FA5', km_from_kpm:z.km_from_kpm||0 })
+    setForm({ name:z.name, description:z.description||'', color:z.color||'#0B8284', km_from_kpm:z.km_from_kpm||0 })
     setModal(z)
   }
 
@@ -78,7 +78,7 @@ export default function Zones() {
         </div>
         {isMgr && (
           <button className="btn-primary btn-sm rounded-lg px-3 py-1.5 text-xs sm:text-sm whitespace-nowrap"
-            onClick={()=>{ setForm({name:'',description:'',color:'#185FA5',km_from_kpm:0}); setModal('add') }}>
+            onClick={()=>{ setForm({name:'',description:'',color:'#0B8284',km_from_kpm:0}); setModal('add') }}>
             + Add zone
           </button>
         )}

@@ -10,6 +10,7 @@ import {
   formatDuration,
   calculateTotalMinutes,
   getTodayDate,
+  fetchCheckoutLogs,
 } from '../lib/attendanceUtils.js';
 
 const AttendanceTracker = () => {
@@ -100,16 +101,15 @@ const AttendanceTracker = () => {
 
   // Single source of truth: read attendance sessions from checkout_logs (same as the Mark Attendance page)
   const loadFromCheckoutLogs = async (viewType) => {
-    let query = supabase.from('checkout_logs').select('*').order('check_in_time', { ascending: false }).limit(1000)
+    let dateRange = {}
     if (viewType === 'today') {
       const today = getTodayDate()
-      query = query.gte('check_in_time', istDayStart(today)).lt('check_in_time', istDayAfter(today))
+      dateRange = { startAt: istDayStart(today), endAt: istDayAfter(today) }
     } else if (viewType === 'date-range' && startDate && endDate) {
-      query = query.gte('check_in_time', istDayStart(startDate)).lt('check_in_time', istDayAfter(endDate))
+      dateRange = { startAt: istDayStart(startDate), endAt: istDayAfter(endDate) }
     }
-    const { data, error } = await query
-    if (error) { console.error(error); setToast({ message: error.message, type: 'error' }); return [] }
-    let rows = (data || [])
+    const data = await fetchCheckoutLogs(dateRange)
+    let rows = data
       .filter(r => r.check_in_time && r.technician_id !== '00000000-0000-0000-0000-000000000000')
       .map(r => ({
         id: r.id,
@@ -184,7 +184,7 @@ const AttendanceTracker = () => {
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 py-8 px-4">
+    <div className="min-h-screen bg-[#f3f6f7] py-8 px-4">
       <div className="max-w-6xl mx-auto">
         {/* Header */}
         <div className="text-center mb-8">

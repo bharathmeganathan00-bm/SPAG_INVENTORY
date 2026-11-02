@@ -1,6 +1,30 @@
 // Attendance utility functions for Supabase operations
 import { supabase } from './supabase';
 
+const CHECKOUT_LOG_PAGE_SIZE = 500;
+
+export const fetchCheckoutLogs = async ({ startAt, endAt, technicianId } = {}) => {
+  const rows = [];
+
+  for (let offset = 0; ; offset += CHECKOUT_LOG_PAGE_SIZE) {
+    let query = supabase
+      .from('checkout_logs')
+      .select('*')
+      .order('check_in_time', { ascending: false })
+      .range(offset, offset + CHECKOUT_LOG_PAGE_SIZE - 1);
+
+    if (startAt) query = query.gte('check_in_time', startAt);
+    if (endAt) query = query.lt('check_in_time', endAt);
+    if (technicianId) query = query.eq('technician_id', technicianId);
+
+    const { data, error } = await query;
+    if (error) throw error;
+
+    rows.push(...(data || []));
+    if (!data || data.length < CHECKOUT_LOG_PAGE_SIZE) return rows;
+  }
+};
+
 /**
  * Check if employee already marked attendance today
  * @param {string} employeeId - Employee ID

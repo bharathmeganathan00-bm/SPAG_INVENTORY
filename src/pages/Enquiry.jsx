@@ -661,7 +661,7 @@ export default function Enquiry() {
                   label: 'Enquiries',
                   data: barData,
                   backgroundColor: '#3B82F6',
-                  borderColor: '#185FA5',
+                  borderColor: '#0B8284',
                   borderWidth: 1,
                   borderRadius: 4
                 }]
@@ -687,7 +687,7 @@ export default function Enquiry() {
                   label: 'Count',
                   data: Object.values(conversionFunnel),
                   backgroundColor: ['#3B82F6', '#06B6D4', '#0EA5E9', '#10B981'],
-                  borderColor: ['#185FA5', '#0891B2', '#0284C7', '#059669'],
+                  borderColor: ['#0B8284', '#49A6A7', '#0C3032', '#059669'],
                   borderWidth: 1,
                   borderRadius: 4
                 }]

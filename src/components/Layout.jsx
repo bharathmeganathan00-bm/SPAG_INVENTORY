@@ -5,14 +5,13 @@ import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
 
 const NAV = [
-  { to:'/',            label:'Dashboard',    icon:'▦', roles:['admin','manager','technician'] },
-  { to:'/attendance',  label:'📍 Mark Attendance',icon:'✓', roles:['admin','manager','technician'] },
-  { to:'/leave-permission', label:'📋 Leave & Permission', icon:'📅', roles:['admin','manager','technician'] },
+  { to:'/',            label:'Overview',    icon:'▦', roles:['admin','manager','technician'] },
+  { to:'/attendance',  label:'Attendance', icon:'◷', roles:['admin','manager','technician'] },
+  { to:'/leave-permission', label:'Leave & permission', icon:'▤', roles:['admin','manager','technician'] },
   { to:'/inventory',   label:'Inventory',    icon:'◈', roles:['admin','manager'] },
-  { to:'/enquiry',     label:'Enquiries',    icon:'❓', roles:['admin','manager'] },
-  { to:'/zones',       label:'Zones',        icon:'◎', roles:['admin','manager'] },
-  { to:'/jobs',        label:'Jobs',         icon:'✎', roles:['admin','manager','technician'] },
-  { to:'/tracker',     label:'Tech Tracker', icon:'⊙', roles:['admin','manager','technician'] },
+  { to:'/enquiry',     label:'Enquiries',    icon:'⌕', roles:['admin','manager'] },
+  { to:'/jobs',        label:'Service jobs', icon:'⌁', roles:['admin','manager','technician'] },
+  { to:'/tracker',     label:'Tech Tracker', icon:'◉', roles:['admin','manager'] },
   { to:'/analytics',   label:'Analytics',    icon:'◉', roles:['manager'] },
   { to:'/customers',   label:'Customers',    icon:'👥', roles:['admin','manager','technician'] },
   { to:'/emi',         label:'EMI',          icon:'💳', roles:['admin','manager'] },
@@ -25,8 +24,10 @@ const NAV = [
 
 // Pages where the B2C/B2B mode is irrelevant — hide the top-right business badge there.
 const HIDE_BUSINESS_BADGE = new Set([
-  '/leave-permission', '/enquiry', '/zones', '/jobs', '/tracker',
+  '/leave-permission', '/enquiry', '/jobs', '/tracker',
 ])
+
+const PAGE_LABELS = Object.fromEntries(NAV.map(item => [item.to, item.label]))
 
 export default function Layout() {
   const { user, logout } = useAuth()
@@ -58,17 +59,21 @@ export default function Layout() {
 
   const SideContent = () => (
     <>
-      <div className="px-4 py-3 border-b border-gray-100">
-        <div className="flex items-center gap-2 mb-2">
-          <div className="w-7 h-7 rounded-lg bg-cyan-600 text-white font-bold text-xs flex items-center justify-center">H2O</div>
-          <div className="font-medium text-sm">H2O Water Purifier</div>
+      <div className="px-5 py-5 border-b border-gray-100">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-brand-light text-brand flex items-center justify-center" aria-hidden="true">
+            <svg viewBox="0 0 24 24" className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="1.8">
+              <path d="M12 3.5S6.5 10 6.5 14a5.5 5.5 0 0 0 11 0c0-4-5.5-10.5-5.5-10.5Z" />
+              <path d="M9.5 15.5a2.5 2.5 0 0 0 2.5 2" />
+            </svg>
+          </div>
+          <div className="font-bold text-base tracking-tight text-slate-800">H2O AQUA</div>
         </div>
-        <div className="text-xs text-gray-500 mt-0.5">{user.name}</div>
-        <span className={`badge role-${user.role} mt-1 text-xs`}>{user.role}</span>
       </div>
 
       {/* B2C / B2B Switch */}
-      <div className="px-4 py-2 border-b border-gray-100">
+      <div className="px-4 py-4 border-b border-gray-100">
+        <div className="mb-2 text-[10px] font-bold uppercase tracking-[0.16em] text-gray-400">Business</div>
         <div className="flex rounded-lg overflow-hidden border border-gray-200 text-xs">
           <button onClick={()=>!isB2C&&toggle()}
             className={`flex-1 py-1.5 font-medium transition-colors ${isB2C?'bg-blue-500 text-white':'bg-white text-gray-500 hover:bg-gray-50'}`}>
@@ -85,6 +90,7 @@ export default function Layout() {
       </div>
 
       <nav className="flex-1 py-2 overflow-y-auto">
+        <div className="px-5 pt-3 pb-2 text-[10px] font-bold uppercase tracking-[0.16em] text-gray-400">Workspace</div>
         {visible.map(item => (
           <NavLink key={item.to} to={item.to} end={item.to==='/'}
             onClick={() => setMobileOpen(false)}
@@ -100,8 +106,17 @@ export default function Layout() {
         ))}
       </nav>
 
-      <div className="px-4 py-3 border-t border-gray-100">
-        <button onClick={handleLogout} className="btn btn-sm w-full text-gray-600">Logout</button>
+      <div className="px-4 py-4 border-t border-gray-100">
+        <div className="flex items-center gap-3 mb-3">
+          <div className="w-9 h-9 rounded-full bg-brand-light text-brand font-semibold flex items-center justify-center">
+            {(user.name || user.role || 'U').slice(0, 1).toUpperCase()}
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="text-sm font-semibold text-slate-800 truncate">{user.name}</div>
+            <div className="text-xs text-gray-500 capitalize">{user.role}</div>
+          </div>
+          <button onClick={handleLogout} className="btn btn-sm text-gray-500" aria-label="Log out" title="Log out">↗</button>
+        </div>
       </div>
     </>
   )
@@ -109,14 +124,14 @@ export default function Layout() {
   return (
     <div className="flex min-h-screen">
       {/* Desktop sidebar */}
-      <aside className="w-48 bg-white border-r border-gray-100 flex-col flex-shrink-0 hidden md:flex">
+      <aside className="w-60 bg-white border-r border-gray-200 flex-col flex-shrink-0 hidden md:flex">
         <SideContent />
       </aside>
 
       {/* Mobile overlay */}
       {mobileOpen && (
         <div className="fixed inset-0 z-40 flex">
-          <div className="w-48 bg-white border-r border-gray-100 flex flex-col">
+          <div className="w-60 bg-white border-r border-gray-200 flex flex-col">
             <SideContent />
           </div>
           <div className="flex-1 bg-black/30" onClick={() => setMobileOpen(false)}/>
@@ -125,14 +140,27 @@ export default function Layout() {
 
       <div className="flex-1 flex flex-col min-w-0">
         {/* Mobile top bar */}
-        <div className="md:hidden flex items-center gap-3 px-4 py-3 bg-white border-b border-gray-100">
+        <div className="md:hidden flex items-center gap-3 px-4 py-3 bg-white border-b border-gray-200">
           <button onClick={() => setMobileOpen(true)} className="text-gray-600 text-xl">☰</button>
-          <span className="font-medium text-sm">H2O Water Purifier</span>
+          <span className="font-semibold text-sm text-slate-800">H2O AQUA</span>
           {!HIDE_BUSINESS_BADGE.has(pathname) && (
             <span className={`badge ${isB2C?'badge-b2c':'badge-b2b'} ml-auto`}>{isB2C?'B2C':'B2B'}</span>
           )}
         </div>
-        <main className="flex-1 p-4 md:p-5 overflow-auto bg-gray-50">
+        <header className="hidden md:flex h-[68px] items-center justify-between border-b border-gray-200 bg-white px-8">
+          <div className="text-sm text-gray-400">
+            Workspace <span className="mx-2 text-gray-300">/</span>
+            <span className="font-medium text-slate-700">{PAGE_LABELS[pathname] || 'Overview'}</span>
+          </div>
+          <div className="flex items-center gap-3">
+            <span className="inline-flex items-center gap-2 rounded-full border border-gray-200 px-3 py-1.5 text-xs text-gray-500">
+              <span className="h-2 w-2 rounded-full bg-brand" />
+              Staff portal
+            </span>
+            <span className="text-sm text-slate-600">{user.name}</span>
+          </div>
+        </header>
+        <main className="flex-1 p-4 md:p-7 overflow-auto bg-[#f3f6f7]">
           <Outlet context={{ business, anaShared, setAnaShared }} />
         </main>
       </div>

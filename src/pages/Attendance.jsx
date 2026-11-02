@@ -5,7 +5,7 @@ import { supabase } from '../lib/supabase'
 import Toast from '../components/Toast.jsx'
 import jsQR from 'jsqr'
 import QRCode from 'qrcode'
-import { formatTime, formatDate, getTodayDate } from '../lib/attendanceUtils.js'
+import { fetchCheckoutLogs, formatTime, formatDate, getTodayDate } from '../lib/attendanceUtils.js'
 
 const QR_KEY = 'attendance_qr_value'
 
@@ -13,6 +13,12 @@ const QR_KEY = 'attendance_qr_value'
 const istDate = (ts) => {
   try { return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(ts)) }
   catch { return '' }
+}
+const istDayStart = date => new Date(`${date}T00:00:00+05:30`).toISOString()
+const istDayAfter = date => {
+  const next = new Date(`${date}T00:00:00+05:30`)
+  next.setUTCDate(next.getUTCDate() + 1)
+  return next.toISOString()
 }
 const minsBetween = (a, b) => Math.max(0, Math.round((new Date(b) - new Date(a)) / 60000))
 const mins2hm = (m) => { const n = Math.max(0, Math.round(Number(m) || 0)); const h = Math.floor(n / 60); return h > 0 ? `${h}h ${n % 60}m` : `${n % 60}m` }
@@ -23,6 +29,7 @@ export default function Attendance() {
   const videoRef = useRef(null)
   const canvasRef = useRef(null)
   const streamRef = useRef(null)
+  const cameraRequestRef = useRef(0)
   const busyRef = useRef(false) // ensures one scan triggers the action only once
 
   const [tab, setTab] = useState('mark')           // 'mark' | 'history'
@@ -37,6 +44,7 @@ export default function Attendance() {
   const [historyDate, setHistoryDate] = useState('')
   const [toast, setToast] = useState(null)
   const [loading, setLoading] = useState(false)
+  const [refreshing, setRefreshing] = useState(true)
 
   const role = user?.role
   const userName = user?.name || user?.email || 'User'
@@ -44,7 +52,7 @@ export default function Attendance() {
   const canViewAll = role === 'admin' || role === 'manager'
   const canManageQr = role === 'admin' || role === 'manager'
 
-  useEffect(() => { loadAll() }, [user])
+  useEffect(() => { void loadAll() }, [user])
 
   useEffect(() => {
     if (!qrToken) {
@@ -67,6 +75,7 @@ export default function Attendance() {
 
   async function loadAll() {
     if (!user?.id) return
+    setRefreshing(true)
     try {
       if (canManageQr) {
         const { data: s, error: settingsError } = await supabase.from('app_settings').select('value').eq('key', QR_KEY).maybeSingle()
@@ -77,60 +86,116 @@ export default function Attendance() {
       }
 
       const todayD = getTodayDate()
-
-      const { data: recent, error: recentError } = await supabase.from('checkout_logs')
-        .select('*').order('check_in_time', { ascending: false }).limit(300)
-      if (recentError) throw recentError
-      const todays = (recent || []).filter(r => istDate(r.check_in_time) === todayD)
-      setToday(todays)
-      const { data: open, error: openError } = await supabase.from('checkout_logs')
+      const openQuery = supabase.from('checkout_logs')
         .select('*')
         .eq('technician_id', user.id)
         .is('check_out_time', null)
         .order('check_in_time', { ascending: false })
         .limit(1)
         .maybeSingle()
-      if (openError) throw openError
-      setMyOpen(open || null)
+      const [todays, open] = await Promise.all([
+        fetchCheckoutLogs({ startAt: istDayStart(todayD), endAt: istDayAfter(todayD) }),
+        openQuery,
+      ])
+      if (open.error) throw open.error
+      setToday(todays)
+      setMyOpen(open.data || null)
 
-      // History — all for admin/manager, own for technician
-      let hq = supabase.from('checkout_logs').select('*').order('check_in_time', { ascending: false }).limit(500)
-      if (!canViewAll) hq = hq.eq('technician_id', user.id)
-      const { data: h, error: historyError } = await hq
-      if (historyError) throw historyError
-      setHistory(h || [])
+      const h = await fetchCheckoutLogs(canViewAll ? {} : { technicianId: user.id })
+      setHistory(h)
     } catch (e) {
       console.error('Unable to load attendance:', e)
       setToast({ message: `Could not load attendance: ${e.message}`, type: 'error' })
+    } finally {
+      setRefreshing(false)
     }
   }
 
-  // ---- Camera lifecycle ----
   useEffect(() => {
-    if (scanMode && !scanning) startCamera()
-    return () => { if (scanning) stopCamera() }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    if (!scanMode) return undefined
+
+    let cancelled = false
+    let stream = null
+    busyRef.current = false
+
+    const openCamera = async () => {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        setToast({ message: 'Camera scanning is unavailable in this browser. Open the app over HTTPS and allow camera access.', type: 'error' })
+        setScanMode(null)
+        return
+      }
+
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+          audio: false,
+        })
+        if (cancelled) {
+          stream.getTracks().forEach(track => track.stop())
+          return
+        }
+
+        streamRef.current = stream
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream
+          await videoRef.current.play()
+          if (!cancelled) setScanning(true)
+        } else {
+          stream.getTracks().forEach(track => track.stop())
+          stream = null
+          setToast({ message: 'Camera preview could not be opened. Please try scanning again.', type: 'error' })
+          setScanMode(null)
+        }
+      } catch (error) {
+        if (!cancelled) {
+          console.error('Unable to start attendance camera:', error)
+          setToast({ message: 'Camera could not start. Allow camera access and open the app over HTTPS.', type: 'error' })
+          setScanMode(null)
+        }
+      }
+    }
+
+    void openCamera()
+    return () => {
+      cancelled = true
+      if (stream) stream.getTracks().forEach(track => track.stop())
+      if (streamRef.current === stream) streamRef.current = null
+      if (videoRef.current?.srcObject === stream) videoRef.current.srcObject = null
+      setScanning(false)
+    }
   }, [scanMode])
 
   useEffect(() => {
     if (!scanning || !videoRef.current || !canvasRef.current) return
     const video = videoRef.current, canvas = canvasRef.current, ctx = canvas.getContext('2d', { willReadFrequently: true })
     const SCAN_MAX = 480 // process at most 480px on the long edge — much faster than full HD frames
+    const SCAN_INTERVAL_MS = 140
     let raf
+    let lastScanAt = 0
     const tick = () => {
-      if (busyRef.current) return // already handling a scan — stop the loop
+      if (busyRef.current) return
       const vw = video.videoWidth, vh = video.videoHeight
-      if (video.readyState === video.HAVE_ENOUGH_DATA && vw && vh) {
-        // Downscale the frame so jsQR scans far fewer pixels (faster detection)
-        const scale = Math.min(1, SCAN_MAX / Math.max(vw, vh))
-        const cw = Math.round(vw * scale), ch = Math.round(vh * scale)
-        if (canvas.width !== cw) canvas.width = cw
-        if (canvas.height !== ch) canvas.height = ch
-        ctx.drawImage(video, 0, 0, cw, ch)
-        const img = ctx.getImageData(0, 0, cw, ch)
-        // dontInvert: the official QR is dark-on-light, so skip the inverted pass (2x faster)
-        const code = jsQR(img.data, cw, ch, { inversionAttempts: 'dontInvert' })
-        if (code && code.data) { busyRef.current = true; handleScan(code.data); return }
+      if (video.readyState === video.HAVE_ENOUGH_DATA && vw && vh && Date.now() - lastScanAt >= SCAN_INTERVAL_MS) {
+        lastScanAt = Date.now()
+        try {
+          const scale = Math.min(1, SCAN_MAX / Math.max(vw, vh))
+          const cw = Math.round(vw * scale), ch = Math.round(vh * scale)
+          if (canvas.width !== cw) canvas.width = cw
+          if (canvas.height !== ch) canvas.height = ch
+          ctx.drawImage(video, 0, 0, cw, ch)
+          const img = ctx.getImageData(0, 0, cw, ch)
+          const code = jsQR(img.data, cw, ch, { inversionAttempts: 'attemptBoth' })
+          if (code?.data?.trim()) {
+            busyRef.current = true
+            handleScan(code.data)
+            return
+          }
+        } catch (error) {
+          console.error('Unable to read the camera frame:', error)
+          setToast({ message: 'Could not read the camera image. Close the scanner and try again.', type: 'error' })
+          setScanMode(null)
+          return
+        }
       }
       raf = requestAnimationFrame(tick)
     }
@@ -139,34 +204,25 @@ export default function Attendance() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scanning])
 
-  async function startCamera() {
-    busyRef.current = false
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
-      })
-      streamRef.current = stream
-      if (videoRef.current) { videoRef.current.srcObject = stream; setScanning(true) }
-    } catch (e) {
-      setToast({ message: 'Camera blocked. Allow camera access (and use the https link).', type: 'error' })
-      setScanMode(null)
-    }
-  }
-
   function stopCamera() {
     const stream = streamRef.current || videoRef.current?.srcObject
     if (stream) stream.getTracks().forEach(t => t.stop())
     streamRef.current = null
+    if (videoRef.current) videoRef.current.srcObject = null
     setScanning(false)
+    busyRef.current = false
   }
 
   function closeScanner() { stopCamera(); setScanMode(null) }
 
-  async function handleScan(text) {
-    const mode = scanMode
-    stopCamera(); setScanMode(null) // stop immediately to avoid double-fire
+  function handleScan(text) {
+    stopCamera()
+    setScanMode(null)
     const value = (text || '').trim()
-
+    if (!value) {
+      setToast({ message: 'The scanner could not read a QR code. Try again with the official attendance QR.', type: 'error' })
+      return
+    }
     setPendingAction({ type: myOpen ? 'check_out' : 'check_in', scannedValue: value })
   }
 
@@ -229,19 +285,19 @@ export default function Attendance() {
     : <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-green-100 text-green-700">Working</span>
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 py-4 sm:py-8 px-3 sm:px-4">
+    <div className="min-h-screen bg-[#f3f6f7] py-4 sm:py-8 px-3 sm:px-4">
       <div className="max-w-3xl mx-auto">
         {/* Header */}
         <div className="text-center mb-5 sm:mb-6">
-          <div className="w-14 h-14 sm:w-16 sm:h-16 bg-white rounded-2xl shadow-lg flex items-center justify-center mx-auto mb-3 text-2xl sm:text-3xl">🏢</div>
-          <h1 className="text-2xl sm:text-3xl font-bold text-gray-800">Attendance</h1>
+          <div className="w-14 h-14 sm:w-16 sm:h-16 bg-white border border-gray-200 rounded-2xl shadow-sm flex items-center justify-center mx-auto mb-3 text-2xl sm:text-3xl text-brand">◷</div>
+          <h1 className="text-2xl sm:text-3xl font-bold text-slate-800">Attendance</h1>
           <p className="text-gray-500 text-xs sm:text-sm mt-1">📅 {formatDate(getTodayDate())} · IST</p>
         </div>
 
         {/* User + today status card */}
-        <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6 mb-4">
+        <div className="bg-white border border-gray-200 rounded-2xl shadow-sm p-4 sm:p-6 mb-4">
           <div className="flex items-center gap-3">
-            <div className="w-11 h-11 bg-blue-500 text-white rounded-full flex items-center justify-center text-lg font-bold">👤</div>
+            <div className="w-11 h-11 bg-brand-light text-brand rounded-full flex items-center justify-center text-lg font-bold">👤</div>
             <div className="min-w-0 flex-1">
               <div className="font-bold text-gray-800 truncate">{userName}</div>
               <div className="text-xs text-gray-500 capitalize">{role}</div>
@@ -256,7 +312,7 @@ export default function Attendance() {
 
         {/* Tabs — only people who can scan see the Mark tab; managers see History only */}
         {canScan && (
-          <div className="flex gap-1 bg-gray-100 p-1 rounded-xl mb-4">
+          <div className="flex gap-1 bg-[#e7eeee] p-1 rounded-xl mb-4">
             <button onClick={() => setTab('mark')}
               className={`flex-1 py-2 rounded-lg text-sm font-medium transition ${tab === 'mark' ? 'bg-white shadow text-gray-800' : 'text-gray-500'}`}>📍 Mark</button>
             <button onClick={() => setTab('history')}
@@ -267,7 +323,7 @@ export default function Attendance() {
         {(tab === 'mark' && canScan) ? (
           <>
             {/* Scan action */}
-            <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6 mb-4">
+            <div className="bg-white border border-gray-200 rounded-2xl shadow-sm p-4 sm:p-6 mb-4">
               {canManageQr && !qrToken && (
                 <div className="bg-amber-50 border border-amber-200 text-amber-800 text-sm rounded-lg p-3 mb-4">
                   No Attendance QR created yet. Create one below before technicians can mark attendance.
@@ -283,7 +339,7 @@ export default function Attendance() {
                 <button
                   onClick={() => setScanMode('mark')}
                   disabled={loading}
-                  className={`w-full py-5 rounded-xl font-bold text-white text-lg shadow-lg active:scale-95 transition flex items-center justify-center gap-3 ${myOpen ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-blue-600 hover:bg-blue-700'}`}>
+                  className={`w-full py-5 rounded-xl font-bold text-white text-lg shadow-sm active:scale-95 transition flex items-center justify-center gap-3 ${myOpen ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-brand hover:bg-brand-dark'}`}>
                   <span className="text-2xl">📷</span>
                   {myOpen ? 'Scan to Check Out' : 'Scan to Check In'}
                 </button>
@@ -297,17 +353,24 @@ export default function Attendance() {
             </div>
 
             {/* Today's attendance */}
-            <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
+            <div className="bg-white border border-gray-200 rounded-2xl shadow-sm p-4 sm:p-6">
               <div className="flex items-center justify-between mb-3">
                 <h2 className="font-bold text-gray-800">Today</h2>
-                <span className="text-xs text-gray-400">{today.length} {today.length === 1 ? 'person' : 'people'}</span>
+                <div className="flex items-center gap-3">
+                  <span className="text-xs text-gray-400">{today.length} {today.length === 1 ? 'person' : 'people'}</span>
+                  <button className="btn btn-sm" onClick={() => void loadAll()} disabled={refreshing || loading}>
+                    {refreshing ? 'Loading…' : 'Refresh'}
+                  </button>
+                </div>
               </div>
-              {today.length === 0 ? (
+              {refreshing ? (
+                <p className="text-sm text-gray-400 text-center py-6">Loading attendance…</p>
+              ) : today.length === 0 ? (
                 <p className="text-sm text-gray-400 text-center py-6">No one has checked in yet today.</p>
               ) : (
                 <div className="space-y-2">
                   {today.map(r => (
-                    <div key={r.id} className="flex items-center justify-between gap-2 p-3 rounded-lg bg-gradient-to-r from-blue-50 to-indigo-50 border border-gray-100">
+                    <div key={r.id} className="flex items-center justify-between gap-2 p-3 rounded-lg bg-brand-light/50 border border-gray-100">
                       <div className="min-w-0">
                         <div className="font-semibold text-gray-800 truncate">{r.technician_name || 'Unknown'}</div>
                         <div className="text-xs text-gray-500">
@@ -323,17 +386,22 @@ export default function Attendance() {
           </>
         ) : (
           /* History tab */
-          <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
+          <div className="bg-white border border-gray-200 rounded-2xl shadow-sm p-4 sm:p-6">
             <div className="flex items-center justify-between gap-2 mb-3 flex-wrap">
               <h2 className="font-bold text-gray-800">{canViewAll ? 'All Attendance History' : 'My Attendance History'}</h2>
               <div className="flex items-center gap-2">
                 <input type="date" value={historyDate} onChange={e => setHistoryDate(e.target.value)}
                   className="border border-gray-200 rounded-lg px-2 py-1 text-xs" />
-                {historyDate && <button onClick={() => setHistoryDate('')} className="text-xs text-blue-600">Clear</button>}
+                {historyDate && <button onClick={() => setHistoryDate('')} className="text-xs text-brand">Clear</button>}
+                <button className="btn btn-sm" onClick={() => void loadAll()} disabled={refreshing || loading}>
+                  {refreshing ? 'Loading…' : 'Refresh'}
+                </button>
               </div>
             </div>
 
-            {historyDates.length === 0 ? (
+            {refreshing ? (
+              <p className="text-sm text-gray-400 text-center py-8">Loading attendance history…</p>
+            ) : historyDates.length === 0 ? (
               <p className="text-sm text-gray-400 text-center py-8">No attendance records.</p>
             ) : (
               <div className="space-y-4">
@@ -386,7 +454,7 @@ export default function Attendance() {
       )}
 
       {canManageQr && (
-        <div className="max-w-3xl mx-auto mt-4 rounded-2xl bg-white p-4 text-center shadow-lg sm:p-6">
+        <div className="max-w-3xl mx-auto mt-4 rounded-2xl border border-gray-200 bg-white p-4 text-center shadow-sm sm:p-6">
           <h2 className="font-bold text-gray-800">Official attendance QR</h2>
           <p className="mt-1 text-sm text-gray-500">This QR is created once and stays the same. Print and place it at the attendance point.</p>
           {qrImage && (

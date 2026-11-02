@@ -151,7 +151,7 @@ export default function Updates() {
                   'text-gray-400 hover:bg-gray-50'
                 }`}>
                 <div>{day}</div>
-                {hasData && <div className="text-center mt-0.5" style={{fontSize:'9px',color:isSel?'rgba(255,255,255,0.8)':'#185FA5'}}>{count}</div>}
+                {hasData && <div className="text-center mt-0.5" style={{fontSize:'9px',color:isSel?'rgba(255,255,255,0.8)':'#0B8284'}}>{count}</div>}
               </button>
             )
           })}

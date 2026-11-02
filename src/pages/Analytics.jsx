@@ -120,7 +120,7 @@ export default function Analytics() {
   const netProfit   = totalIncome - cogs
 
   const pct     = Math.min(100, Math.round(totalIncome/(target||1)*100))
-  const barCol  = pct>=100?'#3B6D11':pct>=60?'#185FA5':'#E24B4A'
+  const barCol  = pct>=100?'#3B6D11':pct>=60?'#0B8284':'#E24B4A'
 
   // Spare purchase calculations
   const enquiriesWithSpares = enquiries.filter(e => e.spare_amount > 0)
@@ -152,7 +152,7 @@ export default function Analytics() {
   })
   const catLabels = Object.keys(catMap)
   const catData   = catLabels.map(k=>catMap[k])
-  const catColors = ['#185FA5','#059669','#854F0B','#534AB7','#993C1D','#3B6D11','#BA7517','#888780','#0C447C','#712B13']
+  const catColors = ['#0B8284','#059669','#854F0B','#534AB7','#993C1D','#3B6D11','#BA7517','#888780','#0C3032','#712B13']
 
   // Stock movement table (current month, expense = PP)
   const stockMap = {}
@@ -250,7 +250,7 @@ export default function Analytics() {
         <div className="card">
           <div className="section-title">Sales vs target — 6 months</div>
           <div className="flex gap-4 text-xs text-gray-500 mb-2">
-            <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-sm inline-block" style={{background:isB2C?'#185FA5':'#059669'}}/> Sales</span>
+            <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-sm inline-block" style={{background:isB2C?'#0B8284':'#059669'}}/> Sales</span>
             <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-sm inline-block bg-red-400"/> Target</span>
           </div>
           <div style={{position:'relative',height:180}}>

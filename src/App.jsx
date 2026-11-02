@@ -5,7 +5,6 @@ import Layout from './components/Layout'
 import Login      from './pages/Login'
 import Dashboard  from './pages/Dashboard'
 import Inventory  from './pages/Inventory'
-import Zones      from './pages/Zones'
 import Jobs       from './pages/Jobs'
 import TechTracker from './pages/TechTracker'
 import Analytics  from './pages/Analytics'
@@ -45,9 +44,8 @@ function AppRoutes() {
       <Route path="/" element={<Protected><Layout /></Protected>}>
         <Route index element={<Dashboard />} />
         <Route path="inventory"  element={<Protected roles={['admin','manager']}><Inventory /></Protected>} />
-        <Route path="zones"      element={<Protected roles={['admin','manager']}><Zones /></Protected>} />
         <Route path="jobs"       element={<Jobs />} />
-        <Route path="tracker"    element={<TechTracker />} />
+        <Route path="tracker"    element={<Protected roles={['admin','manager']}><TechTracker /></Protected>} />
         <Route path="analytics"  element={<Protected roles={['admin','manager']}><Analytics /></Protected>} />
         <Route path="customers"  element={<Customers />} />
         <Route path="emi"        element={<EMI />} />
