@@ -24,7 +24,7 @@ export function AuthProvider({ children }) {
 
     const { data, error } = await supabase
       .from('app_users')
-      .select('id, name, phone, role, area, status')
+      .select('id, name, phone, role, area, status, tenant_id')
       .eq('id', authUser.id)
       .single()
 
@@ -36,7 +36,25 @@ export function AuthProvider({ children }) {
       return
     }
 
-    setUser(data)
+    const [{ data: isPlatformOwner, error: ownerError }, { data: currentTenantId, error: tenantError }] = await Promise.all([
+      supabase.rpc('is_platform_owner'),
+      supabase.rpc('current_tenant_id'),
+    ])
+    if (ownerError || tenantError) {
+      console.error('Unable to verify workspace access:', ownerError?.message || tenantError?.message)
+      await supabase.auth.signOut()
+      setUser(null)
+      setLoading(false)
+      return
+    }
+    if (!isPlatformOwner && (!currentTenantId || currentTenantId !== data.tenant_id)) {
+      await supabase.auth.signOut()
+      setUser(null)
+      setLoading(false)
+      return
+    }
+
+    setUser({ ...data, platformOwner: isPlatformOwner === true })
     setLoading(false)
   }, [])
 
@@ -87,7 +105,7 @@ export function AuthProvider({ children }) {
 
     const { data: profile, error: profileError } = await supabase
       .from('app_users')
-      .select('id, name, phone, role, area, status')
+      .select('id, name, phone, role, area, status, tenant_id')
       .eq('id', data.user.id)
       .single()
 
@@ -106,7 +124,25 @@ export function AuthProvider({ children }) {
       return { error: 'This account is not active. Contact your administrator.' }
     }
 
-    setUser(profile)
+    const [{ data: isPlatformOwner, error: ownerError }, { data: currentTenantId, error: tenantError }] = await Promise.all([
+      supabase.rpc('is_platform_owner'),
+      supabase.rpc('current_tenant_id'),
+    ])
+    if (ownerError || tenantError) {
+      console.error('Unable to verify workspace access:', ownerError?.message || tenantError?.message)
+      await supabase.auth.signOut()
+      setUser(null)
+      setLoading(false)
+      return { error: 'Unable to verify your workspace. Contact your administrator.' }
+    }
+    if (!isPlatformOwner && (!currentTenantId || currentTenantId !== profile.tenant_id)) {
+      await supabase.auth.signOut()
+      setUser(null)
+      setLoading(false)
+      return { error: 'This client workspace is suspended or unavailable.' }
+    }
+
+    setUser({ ...profile, platformOwner: isPlatformOwner === true })
     setLoading(false)
     return { data: profile }
   }

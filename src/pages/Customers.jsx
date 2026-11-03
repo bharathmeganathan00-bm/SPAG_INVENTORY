@@ -16,6 +16,28 @@ const STATUS_LABELS = { pending:'Pending', completed:'Completed', rejected:'Reje
 const SOURCE_COLORS = { online:'badge-blue', offline:'badge-gray' }
 const SOURCE_LABELS = { online:'Online', offline:'Offline' }
 
+const getDateInIndia = value => {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(value)
+  const year = parts.find(part => part.type === 'year')?.value
+  const month = parts.find(part => part.type === 'month')?.value
+  const day = parts.find(part => part.type === 'day')?.value
+  return `${year}-${month}-${day}`
+}
+
+const getTodayInIndia = () => getDateInIndia(new Date())
+
+const getServiceDueStatus = dueDate => {
+  if (!dueDate) return null
+  const date = getDateInIndia(new Date(dueDate))
+  const today = getTodayInIndia()
+  return date < today ? 'overdue' : date === today ? 'due' : 'upcoming'
+}
+
 export default function Customers() {
   const { user } = useAuth()
   const { inventoryLocation, setInventoryLocation } = useBusiness()
@@ -1101,7 +1123,7 @@ export default function Customers() {
         <table className="w-full text-xs min-w-max">
           <thead><tr>
             <th className="th">Customer ID</th><th className="th">Name</th><th className="th">Since</th><th className="th">Mobile</th><th className="th">Area</th><th className="th">Address</th><th className="th">Type</th><th className="th">Purchased Products</th><th className="th">Source</th>
-            <th className="th">Last service</th><th className="th">Follow-up</th>
+            <th className="th">Last service</th><th className="th">Next service</th>
             <th className="th">Pending ₹</th><th className="th">Payment</th><th className="th">Status</th><th className="th"></th>
           </tr></thead>
           <tbody>
@@ -1109,10 +1131,7 @@ export default function Customers() {
               const pend   = (c.service_calls||[]).reduce((a,b)=>a+Number(b.pending_amount),0)
               const sorted = (c.service_calls||[]).sort((a,b)=>new Date(b.call_datetime)-new Date(a.call_datetime))
               const lastSvc = sorted[0] ? fmt12(sorted[0].call_datetime) : '—'
-              const lastServiceDate = c.last_service_date ? new Date(c.last_service_date) : null
-              const daysSinceService = lastServiceDate ? Math.floor((new Date() - lastServiceDate) / (1000 * 60 * 60 * 24)) : null
-              const needsFollowUp = daysSinceService && daysSinceService > 30
-              const overdue = daysSinceService && daysSinceService > 45
+              const dueStatus = getServiceDueStatus(c.next_service_due_date)
               return(
                 <tr key={c.id} className={`hover:bg-gray-50 ${c.status==='rejected'?'opacity-60':''}`}>
                   <td className="td">
@@ -1156,14 +1175,13 @@ export default function Customers() {
                   <td className="td"><span className={`badge ${SOURCE_COLORS[c.source]||'badge-gray'}`}>{SOURCE_LABELS[c.source]||'Unknown'}</span></td>
                   <td className="td text-gray-400" style={{fontSize:'11px'}}>{lastSvc}</td>
                   <td className="td">
-                    {!daysSinceService ? (
-                      <span className="text-gray-400 text-xs">No service</span>
-                    ) : overdue ? (
-                      <div><span className="badge badge-danger">🔴 Overdue</span></div>
-                    ) : needsFollowUp ? (
-                      <div><span className="badge badge-warn">🟡 {daysSinceService}d ago</span></div>
-                    ) : (
-                      <div><span className="badge badge-ok">🟢 {daysSinceService}d ago</span></div>
+                    {!dueStatus ? <span className="text-gray-400 text-xs">No due date</span> : (
+                      <div>
+                        <div className="text-xs text-gray-600">{fmtD(c.next_service_due_date)}</div>
+                        <span className={`badge ${dueStatus === 'overdue' ? 'badge-danger' : dueStatus === 'due' ? 'badge-warn' : 'badge-ok'}`}>
+                          {dueStatus === 'overdue' ? '🔴 Overdue' : dueStatus === 'due' ? '🟡 Due today' : '🟢 Upcoming'}
+                        </span>
+                      </div>
                     )}
                   </td>
                   <td className="td">
@@ -1225,10 +1243,7 @@ export default function Customers() {
             const pend   = (c.service_calls||[]).reduce((a,b)=>a+Number(b.pending_amount),0)
             const sorted = (c.service_calls||[]).sort((a,b)=>new Date(b.call_datetime)-new Date(a.call_datetime))
             const lastSvc = sorted[0] ? fmt12(sorted[0].call_datetime) : '—'
-            const lastServiceDate = c.last_service_date ? new Date(c.last_service_date) : null
-            const daysSinceService = lastServiceDate ? Math.floor((new Date() - lastServiceDate) / (1000 * 60 * 60 * 24)) : null
-            const needsFollowUp = daysSinceService && daysSinceService > 30
-            const overdue = daysSinceService && daysSinceService > 45
+            const dueStatus = getServiceDueStatus(c.next_service_due_date)
             return(
               <div key={c.id} className={`bg-white border border-gray-100 rounded-lg p-4 ${c.status==='rejected'?'opacity-70':''}`}>
                 {/* Header with name and status */}
@@ -1262,18 +1277,23 @@ export default function Customers() {
 
                 {/* Service and payment info */}
                 <div className="mb-3 pb-3 border-b border-gray-200">
-                  <p className="text-xs font-semibold text-gray-700 mb-2">Last Service:</p>
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs text-gray-600">{lastSvc}</span>
-                    {!daysSinceService ? (
-                      <span className="text-xs text-gray-400">No service</span>
-                    ) : overdue ? (
-                      <span className="badge badge-danger text-xs">🔴 Overdue</span>
-                    ) : needsFollowUp ? (
-                      <span className="badge badge-warn text-xs">🟡 {daysSinceService}d ago</span>
-                    ) : (
-                      <span className="badge badge-ok text-xs">🟢 {daysSinceService}d ago</span>
-                    )}
+                  <p className="text-xs font-semibold text-gray-700 mb-2">Service Dates:</p>
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-xs">
+                      <span className="text-gray-500">Last service</span>
+                      <span className="text-gray-600">{lastSvc}</span>
+                    </div>
+                    <div className="flex justify-between items-center text-xs">
+                      <span className="text-gray-500">Next service</span>
+                      {!dueStatus ? <span className="text-gray-400">No due date</span> : (
+                        <span className="text-right">
+                          <span className="block text-gray-600">{fmtD(c.next_service_due_date)}</span>
+                          <span className={`badge ${dueStatus === 'overdue' ? 'badge-danger' : dueStatus === 'due' ? 'badge-warn' : 'badge-ok'}`}>
+                            {dueStatus === 'overdue' ? '🔴 Overdue' : dueStatus === 'due' ? '🟡 Due today' : '🟢 Upcoming'}
+                          </span>
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </div>
 
@@ -1782,8 +1802,8 @@ export default function Customers() {
 
           {/* Purifiers & "Components Used" sections removed — payments shown in Payment History above */}
 
-          {/* Last Service Summary */}
-          {profile.cust?.last_service_date && (
+          {/* Service Summary */}
+          {(profile.cust?.last_service_date || profile.cust?.next_service_due_date) && (
             <div className="mb-4 bg-gradient-to-r from-blue-50 to-purple-50 border border-blue-200 rounded-lg p-4">
               <div className="section-title mb-3">Last Service Summary</div>
               <div className="grid grid-cols-2 gap-3">
@@ -1794,20 +1814,30 @@ export default function Customers() {
                 <div className="bg-white rounded p-2">
                   <div className="text-xs text-gray-500">Days Since Service</div>
                   <div className="text-sm font-bold text-purple-600">
-                    {Math.floor((new Date() - new Date(profile.cust.last_service_date)) / (1000 * 60 * 60 * 24))} days
+                    {profile.cust.last_service_date
+                      ? `${Math.floor((new Date() - new Date(profile.cust.last_service_date)) / (1000 * 60 * 60 * 24))} days`
+                      : '—'}
+                  </div>
+                </div>
+                <div className="bg-white rounded p-2">
+                  <div className="text-xs text-gray-500">Next Service Due</div>
+                  <div className="text-sm font-bold text-indigo-600">
+                    {fmtD(profile.cust.next_service_due_date)}
                   </div>
                 </div>
               </div>
               {(() => {
-                const daysSince = Math.floor((new Date() - new Date(profile.cust.last_service_date)) / (1000 * 60 * 60 * 24))
+                const dueStatus = getServiceDueStatus(profile.cust.next_service_due_date)
                 return (
                   <div className="mt-3 p-2 rounded bg-white text-xs">
-                    {daysSince > 45 ? (
-                      <div className="text-red-600 font-medium">🔴 OVERDUE - Follow-up required immediately</div>
-                    ) : daysSince > 30 ? (
-                      <div className="text-amber-700 font-medium">🟡 Follow-up needed soon</div>
+                    {!dueStatus ? (
+                      <div className="text-gray-500 font-medium">Next service due date is not available</div>
+                    ) : dueStatus === 'overdue' ? (
+                      <div className="text-red-600 font-medium">🔴 Service overdue - follow-up required</div>
+                    ) : dueStatus === 'due' ? (
+                      <div className="text-amber-700 font-medium">🟡 Service is due today</div>
                     ) : (
-                      <div className="text-green-700 font-medium">🟢 Service within normal schedule</div>
+                      <div className="text-green-700 font-medium">🟢 Service is due on {fmtD(profile.cust.next_service_due_date)}</div>
                     )}
                   </div>
                 )

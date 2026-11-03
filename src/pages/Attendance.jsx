@@ -78,7 +78,7 @@ export default function Attendance() {
     setRefreshing(true)
     try {
       if (canManageQr) {
-        const { data: s, error: settingsError } = await supabase.from('app_settings').select('value').eq('key', QR_KEY).maybeSingle()
+        const { data: s, error: settingsError } = await supabase.from('app_settings').select('value').eq('tenant_id', user.tenant_id).eq('key', QR_KEY).maybeSingle()
         if (settingsError) throw settingsError
         setQrToken(s?.value ?? '')
       } else {

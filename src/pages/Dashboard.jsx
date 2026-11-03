@@ -97,7 +97,7 @@ export default function Dashboard() {
     const [s2c, s2b, tgts] = await Promise.all([
       supabase.from('stock').select('qty,min_qty,selling_price').eq('business','b2c').eq('branch', inventoryLocation),
       supabase.from('stock').select('qty,min_qty,selling_price').eq('business','b2b').eq('branch', inventoryLocation),
-      supabase.from('app_settings').select('key,value').in('key',['b2c_monthly_target','b2b_monthly_target']),
+      supabase.from('app_settings').select('key,value').eq('tenant_id', user.tenant_id).in('key',['b2c_monthly_target','b2b_monthly_target']),
     ])
     const calc = arr => {
       const items = arr.data || []

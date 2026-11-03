@@ -22,14 +22,14 @@ export default function Analytics() {
   const isMgr = user.role === 'manager'
   const isB2C = business === 'b2c'
 
-  useEffect(() => { loadTarget() }, [business])
+  useEffect(() => { loadTarget() }, [business, user.tenant_id])
   useEffect(() => { loadData() }, [business, monthDate])
 
   async function loadTarget() {
     const key = business==='b2c'?'b2c_monthly_target':'b2b_monthly_target'
-    const { data } = await supabase.from('app_settings').select('value').eq('key', key).single()
+    const { data } = await supabase.from('app_settings').select('value').eq('tenant_id', user.tenant_id).eq('key', key).single()
     setTarget(data ? Number(data.value) : (business==='b2c'?1500000:3500000))
-    const { data: a } = await supabase.from('app_settings').select('value').eq('key','analytics_shared').single()
+    const { data: a } = await supabase.from('app_settings').select('value').eq('tenant_id', user.tenant_id).eq('key','analytics_shared').single()
     setShared(a?.value==='true')
   }
 
@@ -80,14 +80,14 @@ export default function Analytics() {
 
   async function toggleShare() {
     const newVal = (!anaShared).toString()
-    await supabase.from('app_settings').update({ value: newVal }).eq('key','analytics_shared')
+    await supabase.from('app_settings').update({ value: newVal }).eq('tenant_id', user.tenant_id).eq('key','analytics_shared')
     setShared(!anaShared)
     await logAction(user, 'settings', `Analytics sharing ${!anaShared?'enabled':'disabled'} for admin`)
   }
 
   async function saveTarget(val) {
     const key = business==='b2c'?'b2c_monthly_target':'b2b_monthly_target'
-    await supabase.from('app_settings').update({ value: val.toString() }).eq('key', key)
+    await supabase.from('app_settings').update({ value: val.toString() }).eq('tenant_id', user.tenant_id).eq('key', key)
     setTarget(Number(val))
     await logAction(user, 'settings', `${business.toUpperCase()} monthly target updated to ${fmtM(Number(val))}`)
   }

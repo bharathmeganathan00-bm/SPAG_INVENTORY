@@ -20,6 +20,7 @@ BEGIN
       c.name,
       c.mobile,
       c.area,
+      c.last_service_date,
       p.installed_date,
       p.interval_days
     FROM public.customers c
@@ -36,6 +37,32 @@ BEGIN
     WHERE customer_id = v_customer.customer_id
     AND call_status = 'service_done';
 
+    SELECT GREATEST(MAX(sc.call_datetime::date), v_customer.last_service_date::date)
+    INTO v_last_completed_at
+    FROM public.service_calls sc
+    WHERE sc.customer_id = v_customer.customer_id
+      AND sc.status = 'complete';
+
+    IF v_last_completed_at IS NULL THEN
+      SELECT MAX(ce.updated_at::date)
+      INTO v_last_completed_at
+      FROM public.call_enquiries ce
+      WHERE ce.customer_id = v_customer.customer_id
+        AND ce.call_status = 'service_done';
+    END IF;
+
+    IF v_last_completed_at IS NULL THEN
+      v_next_due_date := v_customer.installed_date
+        + COALESCE(v_customer.interval_days, v_interval_days);
+    ELSE
+      v_next_due_date := v_last_completed_at
+        + COALESCE(v_customer.interval_days, v_interval_days);
+    END IF;
+
+    UPDATE public.customers
+    SET next_service_due_date = v_next_due_date
+    WHERE id = v_customer.customer_id;
+
     -- Only proceed if less than 3 services completed
     IF v_completed_count < 3 THEN
       -- Check if pending (uncalled) enquiry already exists
@@ -49,99 +76,45 @@ BEGIN
 
       -- Only create if no pending uncalled enquiry exists
       IF NOT v_pending_exists THEN
-        -- Determine if this is time for next service
-        IF v_completed_count = 0 THEN
-          -- First service: 90 days after installation
-          v_next_due_date := v_customer.installed_date + (COALESCE(v_customer.interval_days, v_interval_days) || ' days')::interval;
-          
-          -- Only create if due date has passed or is today
-          IF v_next_due_date <= CURRENT_DATE THEN
-            -- Randomly assign service type for variety
-            v_service_type := CASE (random() * 2)::integer
-              WHEN 0 THEN 'general_service'
-              WHEN 1 THEN 'inline_set'
-              ELSE 'membrane'
-            END;
+        -- Generate one enquiry when the saved next-service date is due.
+        IF v_next_due_date <= CURRENT_DATE THEN
+          v_service_type := CASE (random() * 2)::integer
+            WHEN 0 THEN 'general_service'
+            WHEN 1 THEN 'inline_set'
+            ELSE 'membrane'
+          END;
 
-            INSERT INTO public.call_enquiries (
-              customer_id,
-              customer_name,
-              customer_mobile,
-              customer_area,
-              phone,
-              inquiry_type,
-              service_type,
-              due_date,
-              call_status,
-              notes,
-              created_at,
-              updated_at
-            ) VALUES (
-              v_customer.customer_id,
-              v_customer.name,
-              v_customer.mobile,
-              v_customer.area,
-              v_customer.mobile,
-              'service_call',
-              v_service_type,
-              v_next_due_date,
-              'pending',
-              'Auto-generated from installation date',
-              NOW(),
-              NOW()
-            )
-            ON CONFLICT DO NOTHING;
-          END IF;
-        ELSE
-          -- Subsequent services: 90 days after last completed service
-          SELECT COALESCE(MAX(ce.created_at::date), CURRENT_DATE)
-          INTO v_last_completed_at
-          FROM public.call_enquiries ce
-          WHERE ce.customer_id = v_customer.customer_id
-          AND ce.call_status = 'service_done'
-          ORDER BY ce.created_at DESC
-          LIMIT 1;
-
-          v_next_due_date := v_last_completed_at + (COALESCE(v_customer.interval_days, v_interval_days) || ' days')::interval;
-
-          -- Only create if due date has passed or is today
-          IF v_next_due_date <= CURRENT_DATE THEN
-            -- Randomly assign service type for variety
-            v_service_type := CASE (random() * 2)::integer
-              WHEN 0 THEN 'general_service'
-              WHEN 1 THEN 'inline_set'
-              ELSE 'membrane'
-            END;
-
-            INSERT INTO public.call_enquiries (
-              customer_id,
-              customer_name,
-              customer_mobile,
-              customer_area,
-              phone,
-              inquiry_type,
-              service_type,
-              due_date,
-              call_status,
-              notes,
-              created_at,
-              updated_at
-            ) VALUES (
-              v_customer.customer_id,
-              v_customer.name,
-              v_customer.mobile,
-              v_customer.area,
-              v_customer.mobile,
-              'service_call',
-              v_service_type,
-              v_next_due_date,
-              'pending',
-              'Auto-generated from previous service completion',
-              NOW(),
-              NOW()
-            )
-            ON CONFLICT DO NOTHING;
-          END IF;
+          INSERT INTO public.call_enquiries (
+            customer_id,
+            customer_name,
+            customer_mobile,
+            customer_area,
+            phone,
+            inquiry_type,
+            service_type,
+            due_date,
+            call_status,
+            notes,
+            created_at,
+            updated_at
+          ) VALUES (
+            v_customer.customer_id,
+            v_customer.name,
+            v_customer.mobile,
+            v_customer.area,
+            v_customer.mobile,
+            'service_call',
+            v_service_type,
+            v_next_due_date,
+            'pending',
+            CASE
+              WHEN v_completed_count = 0 THEN 'Auto-generated from installation date'
+              ELSE 'Auto-generated from last completed service date'
+            END,
+            NOW(),
+            NOW()
+          )
+          ON CONFLICT DO NOTHING;
         END IF;
       END IF;
     END IF;

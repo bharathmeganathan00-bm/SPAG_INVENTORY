@@ -1,4 +1,4 @@
-import { Outlet, NavLink, useNavigate, useLocation } from 'react-router-dom'
+import { Outlet, NavLink, Navigate, useNavigate, useLocation } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { useBusiness } from '../context/BusinessContext'
 import { useEffect, useState } from 'react'
@@ -14,6 +14,10 @@ const NAV = [
   { to:'/tracker',     label:'Tech Tracker', icon:'◉', roles:['admin','manager'] },
   { to:'/analytics',   label:'Analytics',    icon:'◉', roles:['manager'] },
   { to:'/customers',   label:'Customers',    icon:'👥', roles:['admin','manager','technician'] },
+  { to:'/next-service',label:'Next Service', icon:'◷', roles:['admin','manager','technician'] },
+  { to:'/settings',    label:'Settings',     icon:'⚙', roles:['admin'] },
+  { to:'/tenant-control', label:'Client management', icon:'▣', platformOnly:true },
+  { to:'/owner-settings', label:'Platform settings', icon:'⚙', platformOnly:true },
   { to:'/emi',         label:'EMI',          icon:'💳', roles:['admin','manager'] },
   { to:'/updates',     label:'Updates',      icon:'◑', roles:['admin','manager'] },
   { to:'/users',       label:'Users',        icon:'👤', roles:['admin','manager'] },
@@ -24,7 +28,7 @@ const NAV = [
 
 // Pages where the B2C/B2B mode is irrelevant — hide the top-right business badge there.
 const HIDE_BUSINESS_BADGE = new Set([
-  '/leave-permission', '/enquiry', '/jobs', '/tracker',
+  '/leave-permission', '/enquiry', '/jobs', '/tracker', '/settings', '/tenant-control', '/owner-settings',
 ])
 
 const PAGE_LABELS = Object.fromEntries(NAV.map(item => [item.to, item.label]))
@@ -36,24 +40,128 @@ export default function Layout() {
   const { pathname } = useLocation()
   const [anaShared, setAnaShared] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
+  const [tenantBrand, setTenantBrand] = useState({ name: 'H2O AQUA', logo_url: null })
+  const [platformBrand, setPlatformBrand] = useState({
+    company_name: 'Agzus Technology Solutions',
+    logo_url: null,
+  })
+  const portalBrandName = user.platformOwner ? platformBrand.company_name : tenantBrand.name
+  const portalLogoUrl = user.platformOwner ? platformBrand.logo_url : tenantBrand.logo_url
 
   useEffect(() => {
-    supabase.from('app_settings').select('value').eq('key','analytics_shared').single()
+    const previousTitle = document.title
+    const favicon = document.querySelector("link[rel='icon']")
+    const previousIcon = favicon?.getAttribute('href')
+    document.title = portalBrandName
+
+    if (favicon && portalLogoUrl) favicon.href = portalLogoUrl
+    return () => {
+      document.title = previousTitle
+      if (favicon && previousIcon !== null) favicon.href = previousIcon
+    }
+  }, [portalBrandName, portalLogoUrl])
+
+  useEffect(() => {
+    if (!user.platformOwner) return undefined
+
+    let active = true
+    const handlePlatformBrandUpdate = event => {
+      if (event.detail) {
+        setPlatformBrand({
+          company_name: event.detail.company_name,
+          logo_url: event.detail.logo_url,
+        })
+      }
+    }
+    window.addEventListener('platform-brand-updated', handlePlatformBrandUpdate)
+
+    async function loadPlatformBrand() {
+      const { data, error } = await supabase
+        .from('platform_settings')
+        .select('company_name,logo_url')
+        .eq('id', 'global')
+        .single()
+
+      if (error) {
+        console.error('Unable to load platform branding:', error.message)
+        return
+      }
+      if (active && data) setPlatformBrand(data)
+    }
+
+    void loadPlatformBrand()
+    return () => {
+      active = false
+      window.removeEventListener('platform-brand-updated', handlePlatformBrandUpdate)
+    }
+  }, [user.platformOwner])
+
+  useEffect(() => {
+    supabase.from('app_settings').select('value').eq('tenant_id', user.tenant_id).eq('key','analytics_shared').single()
       .then(({ data }) => { if (data) setAnaShared(data.value === 'true') })
     const sub = supabase.channel('settings_ch')
       .on('postgres_changes',{event:'UPDATE',schema:'public',table:'app_settings'},p=>{
-        if(p.new.key==='analytics_shared') setAnaShared(p.new.value==='true')
+        if(p.new.tenant_id === user.tenant_id && p.new.key==='analytics_shared') setAnaShared(p.new.value==='true')
       }).subscribe()
     return () => supabase.removeChannel(sub)
-  }, [])
+  }, [user.tenant_id])
+
+  useEffect(() => {
+    let active = true
+    const handleBrandUpdate = event => {
+      if (event.detail?.id === user.tenant_id) {
+        setTenantBrand({ name: event.detail.name, logo_url: event.detail.logo_url })
+      }
+    }
+    window.addEventListener('tenant-brand-updated', handleBrandUpdate)
+    const subscription = supabase
+      .channel(`tenant_brand_${user.tenant_id}`)
+      .on('postgres_changes', {
+        event: 'UPDATE',
+        schema: 'public',
+        table: 'tenants',
+        filter: `id=eq.${user.tenant_id}`,
+      }, payload => {
+        setTenantBrand({ name: payload.new.name, logo_url: payload.new.logo_url })
+      })
+      .subscribe()
+
+    async function loadBrand() {
+      const { data, error } = await supabase
+        .from('tenants')
+        .select('name,logo_url')
+        .eq('id', user.tenant_id)
+        .single()
+
+      if (error) {
+        console.error('Unable to load workspace branding:', error.message)
+        return
+      }
+      if (active && data) setTenantBrand(data)
+    }
+
+    void loadBrand()
+    return () => {
+      active = false
+      window.removeEventListener('tenant-brand-updated', handleBrandUpdate)
+      void supabase.removeChannel(subscription)
+    }
+  }, [user.tenant_id])
 
   const handleLogout = () => { logout(); navigate('/login') }
 
-  const visible = NAV.filter(item => {
-    if (item.roles.includes(user.role)) return true
-    if (item.to==='/analytics' && user.role==='admin' && anaShared) return true
-    return false
-  })
+  if (user.platformOwner && !['/tenant-control', '/owner-settings'].includes(pathname)) {
+    return <Navigate to="/tenant-control" replace />
+  }
+
+  const visible = user.platformOwner
+    ? NAV.filter(item => item.platformOnly)
+    : NAV.filter(item => {
+      if (item.platformOnly) return false
+      if (item.roles.includes(user.role)) return true
+      if (item.to==='/analytics' && user.role==='admin' && anaShared) return true
+      return false
+    })
 
   const isB2C = business === 'b2c'
 
@@ -61,33 +169,38 @@ export default function Layout() {
     <>
       <div className="px-5 py-5 border-b border-gray-100">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-brand-light text-brand flex items-center justify-center" aria-hidden="true">
-            <svg viewBox="0 0 24 24" className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="1.8">
-              <path d="M12 3.5S6.5 10 6.5 14a5.5 5.5 0 0 0 11 0c0-4-5.5-10.5-5.5-10.5Z" />
-              <path d="M9.5 15.5a2.5 2.5 0 0 0 2.5 2" />
-            </svg>
-          </div>
-          <div className="font-bold text-base tracking-tight text-slate-800">H2O AQUA</div>
+          {portalLogoUrl ? (
+            <img src={portalLogoUrl} alt="" className="h-10 w-10 rounded-xl object-contain" />
+          ) : (
+            <div className="w-10 h-10 rounded-xl bg-brand-light text-brand flex items-center justify-center" aria-hidden="true">
+              <svg viewBox="0 0 24 24" className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="1.8">
+                <path d="M12 3.5S6.5 10 6.5 14a5.5 5.5 0 0 0 11 0c0-4-5.5-10.5-5.5-10.5Z" />
+                <path d="M9.5 15.5a2.5 2.5 0 0 0 2.5 2" />
+              </svg>
+            </div>
+          )}
+          <div className="font-bold text-base tracking-tight text-slate-800 truncate">{portalBrandName}</div>
         </div>
       </div>
 
-      {/* B2C / B2B Switch */}
-      <div className="px-4 py-4 border-b border-gray-100">
-        <div className="mb-2 text-[10px] font-bold uppercase tracking-[0.16em] text-gray-400">Business</div>
-        <div className="flex rounded-lg overflow-hidden border border-gray-200 text-xs">
-          <button onClick={()=>!isB2C&&toggle()}
-            className={`flex-1 py-1.5 font-medium transition-colors ${isB2C?'bg-blue-500 text-white':'bg-white text-gray-500 hover:bg-gray-50'}`}>
-            B2C
-          </button>
-          <button onClick={()=>isB2C&&toggle()}
-            className={`flex-1 py-1.5 font-medium transition-colors ${!isB2C?'bg-emerald-500 text-white':'bg-white text-gray-500 hover:bg-gray-50'}`}>
-            B2B
-          </button>
+      {!user.platformOwner && (
+        <div className="px-4 py-4 border-b border-gray-100">
+          <div className="mb-2 text-[10px] font-bold uppercase tracking-[0.16em] text-gray-400">Business</div>
+          <div className="flex rounded-lg overflow-hidden border border-gray-200 text-xs">
+            <button onClick={()=>!isB2C&&toggle()}
+              className={`flex-1 py-1.5 font-medium transition-colors ${isB2C?'bg-blue-500 text-white':'bg-white text-gray-500 hover:bg-gray-50'}`}>
+              B2C
+            </button>
+            <button onClick={()=>isB2C&&toggle()}
+              className={`flex-1 py-1.5 font-medium transition-colors ${!isB2C?'bg-emerald-500 text-white':'bg-white text-gray-500 hover:bg-gray-50'}`}>
+              B2B
+            </button>
+          </div>
+          <div className={`text-xs mt-1 text-center font-medium ${isB2C?'text-blue-600':'text-emerald-600'}`}>
+            {isB2C ? 'RO Spare Parts' : 'Commercial Products'}
+          </div>
         </div>
-        <div className={`text-xs mt-1 text-center font-medium ${isB2C?'text-blue-600':'text-emerald-600'}`}>
-          {isB2C ? 'RO Spare Parts' : 'Commercial Products'}
-        </div>
-      </div>
+      )}
 
       <nav className="flex-1 py-2 overflow-y-auto">
         <div className="px-5 pt-3 pb-2 text-[10px] font-bold uppercase tracking-[0.16em] text-gray-400">Workspace</div>
@@ -113,7 +226,9 @@ export default function Layout() {
           </div>
           <div className="min-w-0 flex-1">
             <div className="text-sm font-semibold text-slate-800 truncate">{user.name}</div>
-            <div className="text-xs text-gray-500 capitalize">{user.role}</div>
+            <div className="text-xs text-gray-500">
+              {user.platformOwner ? 'Platform Owner' : user.role}
+            </div>
           </div>
           <button onClick={handleLogout} className="btn btn-sm text-gray-500" aria-label="Log out" title="Log out">↗</button>
         </div>
@@ -142,7 +257,7 @@ export default function Layout() {
         {/* Mobile top bar */}
         <div className="md:hidden flex items-center gap-3 px-4 py-3 bg-white border-b border-gray-200">
           <button onClick={() => setMobileOpen(true)} className="text-gray-600 text-xl">☰</button>
-          <span className="font-semibold text-sm text-slate-800">H2O AQUA</span>
+          <span className="font-semibold text-sm text-slate-800 truncate">{portalBrandName}</span>
           {!HIDE_BUSINESS_BADGE.has(pathname) && (
             <span className={`badge ${isB2C?'badge-b2c':'badge-b2b'} ml-auto`}>{isB2C?'B2C':'B2B'}</span>
           )}

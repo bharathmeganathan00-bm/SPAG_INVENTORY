@@ -1,4 +1,4 @@
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import { AuthProvider, useAuth } from './context/AuthContext'
 import { BusinessProvider } from './context/BusinessContext'
 import Layout from './components/Layout'
@@ -20,12 +20,28 @@ import AttendanceTracker from './pages/AttendanceTracker'
 import AttendanceDashboard from './pages/AttendanceDashboard'
 import LeavePermission from './pages/LeavePermission'
 import Enquiry from './pages/Enquiry'
+import NextService from './pages/NextService'
+import Settings from './pages/Settings'
+import TenantControl from './pages/TenantControl'
+import PlatformSettings from './pages/PlatformSettings'
 
 function Protected({ children, roles }) {
   const { user, loading } = useAuth()
+  const { pathname } = useLocation()
   if (loading) return <div className="min-h-screen flex items-center justify-center text-gray-500">Loading…</div>
   if (!user) return <Navigate to="/login" replace />
-  if (roles && !roles.includes(user.role)) return <Navigate to="/" replace />
+  if (user.platformOwner && !['/tenant-control', '/owner-settings'].includes(pathname)) {
+    return <Navigate to="/tenant-control" replace />
+  }
+  if (roles && !roles.includes(user.role) && !user.platformOwner) return <Navigate to="/" replace />
+  return children
+}
+
+function PlatformOwnerOnly({ children }) {
+  const { user, loading } = useAuth()
+  if (loading) return <div className="min-h-screen flex items-center justify-center text-gray-500">Loading…</div>
+  if (!user) return <Navigate to="/login" replace />
+  if (!user.platformOwner) return <Navigate to="/" replace />
   return children
 }
 
@@ -42,12 +58,16 @@ function AppRoutes() {
       <Route path="/qr-scanner" element={<QRScanner />} />
       
       <Route path="/" element={<Protected><Layout /></Protected>}>
-        <Route index element={<Dashboard />} />
+        <Route index element={user?.platformOwner ? <Navigate to="/tenant-control" replace /> : <Dashboard />} />
         <Route path="inventory"  element={<Protected roles={['admin','manager']}><Inventory /></Protected>} />
         <Route path="jobs"       element={<Jobs />} />
         <Route path="tracker"    element={<Protected roles={['admin','manager']}><TechTracker /></Protected>} />
         <Route path="analytics"  element={<Protected roles={['admin','manager']}><Analytics /></Protected>} />
         <Route path="customers"  element={<Customers />} />
+        <Route path="next-service" element={<NextService />} />
+        <Route path="settings" element={<Protected roles={['admin']}><Settings /></Protected>} />
+        <Route path="tenant-control" element={<PlatformOwnerOnly><TenantControl /></PlatformOwnerOnly>} />
+        <Route path="owner-settings" element={<PlatformOwnerOnly><PlatformSettings /></PlatformOwnerOnly>} />
         <Route path="emi"        element={<EMI />} />
         <Route path="updates"    element={<Protected roles={['admin','manager']}><Updates /></Protected>} />
         <Route path="users"      element={<Protected roles={['admin','manager']}><Users /></Protected>} />

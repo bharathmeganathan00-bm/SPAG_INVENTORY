@@ -51,7 +51,7 @@ Deno.serve(async (request) => {
   })
   const { data: caller, error: callerError } = await adminClient
     .from('app_users')
-    .select('role, status')
+    .select('role, status, tenant_id')
     .eq('id', authData.user.id)
     .maybeSingle()
 
@@ -59,8 +59,25 @@ Deno.serve(async (request) => {
     console.error('Unable to verify team-account creator:', callerError.message)
     return jsonResponse({ error: 'Could not verify your account permissions.' }, 500)
   }
-  if (!caller || caller.status !== 'active' || !['admin', 'manager'].includes(caller.role)) {
+  if (!caller || caller.status !== 'active' || !caller.tenant_id || !['admin', 'manager'].includes(caller.role)) {
     return jsonResponse({ error: 'Only an active admin or manager can create team accounts.' }, 403)
+  }
+  const { data: tenant, error: tenantError } = await adminClient
+    .from('tenants')
+    .select('status,is_demo,demo_ends_on')
+    .eq('id', caller.tenant_id)
+    .maybeSingle()
+  if (tenantError) {
+    console.error('Unable to verify team-account creator tenant:', tenantError.message)
+    return jsonResponse({ error: 'Could not verify your client workspace.' }, 500)
+  }
+  const today = new Date().toISOString().slice(0, 10)
+  if (
+    !tenant ||
+    tenant.status !== 'active' ||
+    (tenant.is_demo && (!tenant.demo_ends_on || tenant.demo_ends_on < today))
+  ) {
+    return jsonResponse({ error: 'Your client workspace is suspended or unavailable.' }, 403)
   }
 
   let input: Record<string, unknown>
@@ -128,6 +145,7 @@ Deno.serve(async (request) => {
     role,
     area,
     status: 'active',
+    tenant_id: caller.tenant_id,
   }
   const { error: profileError } = await adminClient
     .from('app_users')
