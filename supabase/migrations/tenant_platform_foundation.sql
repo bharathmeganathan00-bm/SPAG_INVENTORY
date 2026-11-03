@@ -1,4 +1,4 @@
--- Tenant foundation for the existing H2O application.
+-- Tenant foundation for the existing ATS application.
 -- Run after the current schema/auth migrations. Existing records are assigned
 -- to the first tenant; do not run the destructive schema.sql setup afterward.
 
@@ -13,7 +13,7 @@ create table if not exists public.tenants (
 );
 
 insert into public.tenants (name, slug)
-values ('H2O AQUA', 'h2o-aqua')
+values ('ATS', 'h2o-aqua')
 on conflict (slug) do nothing;
 
 create table if not exists public.platform_admins (

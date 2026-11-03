@@ -29,7 +29,7 @@ export default function Login() {
               <path d="M9.5 15.5a2.5 2.5 0 0 0 2.5 2" />
             </svg>
           </div>
-          <span className="font-bold tracking-tight">H2O AQUA</span>
+          <span className="font-bold tracking-tight">ATS</span>
         </div>
         <div className="relative max-w-xl">
           <p className="mb-5 text-xs font-bold uppercase tracking-[0.2em] text-[#7cc4bb]">RO shop operations</p>
@@ -54,7 +54,7 @@ export default function Login() {
                 <path d="M9.5 15.5a2.5 2.5 0 0 0 2.5 2" />
               </svg>
             </div>
-            <span className="font-bold tracking-tight text-slate-800">H2O AQUA</span>
+            <span className="font-bold tracking-tight text-slate-800">ATS</span>
           </div>
           <p className="mb-3 text-xs font-bold uppercase tracking-[0.18em] text-brand">Staff portal</p>
           <h2 className="text-3xl font-semibold tracking-tight text-slate-800 sm:text-4xl">Welcome back</h2>

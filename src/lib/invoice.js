@@ -1,6 +1,6 @@
 // ===========================================================================
 // Shared invoice / bill generation — used by Customers page and EMI page so
-// both produce the same H2O Water Purifier bill template.
+// both produce the same ATS bill template.
 //
 //  - Fixed company + bank details (never change).
 //  - Only the customer details + purchased items + payment breakdown vary.
@@ -10,7 +10,7 @@
 
 // Fill in the new company's verified billing details before issuing invoices.
 export const COMPANY = {
-  name:   'H2O Water Purifier',
+  name:   'ATS',
   addr:   '',
   phone:  '',
   email:  '',
@@ -75,7 +75,7 @@ export async function ensureInvoiceNo(supabase, customer) {
   const { data: rows } = await supabase.from('customers').select('invoice_no').not('invoice_no', 'is', null)
   let max = 0
   ;(rows || []).forEach(r => { const m = (r.invoice_no || '').match(/(\d+)\s*$/); if (m) max = Math.max(max, parseInt(m[1])) })
-  const invNo   = `H2O-B-${String(max + 1).padStart(4, '0')}`
+  const invNo   = `ATS-B-${String(max + 1).padStart(4, '0')}`
   const invDate = new Date().toISOString().split('T')[0]
   const { error } = await supabase.from('customers')
     .update({ invoice_no: invNo, invoice_date: invDate }).eq('id', customer.id)
@@ -251,7 +251,7 @@ export function buildInvoiceHTML({ invNo, dateStr, isPaid, custName, custAddr, c
       <div class="co-name">${COMPANY.name}</div>
       ${companyMeta ? `<div class="co-meta">${companyMeta}</div>` : ''}
     </div>
-    <div class="brand-mark" aria-label="H2O">H2O</div>
+    <div class="brand-mark" aria-label="ATS">ATS</div>
   </div>
   <div class="title">INVOICE</div>
   <div class="meta">

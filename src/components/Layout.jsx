@@ -33,6 +33,9 @@ const HIDE_BUSINESS_BADGE = new Set([
 
 const PAGE_LABELS = Object.fromEntries(NAV.map(item => [item.to, item.label]))
 
+const displayTenantName = name =>
+  name?.trim().toUpperCase() === 'H2O AQUA' ? 'ATS' : name || 'ATS'
+
 export default function Layout() {
   const { user, logout } = useAuth()
   const { business, toggle } = useBusiness()
@@ -40,12 +43,12 @@ export default function Layout() {
   const { pathname } = useLocation()
   const [anaShared, setAnaShared] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
-  const [tenantBrand, setTenantBrand] = useState({ name: 'H2O AQUA', logo_url: null })
+  const [tenantBrand, setTenantBrand] = useState({ name: 'ATS', logo_url: null })
   const [platformBrand, setPlatformBrand] = useState({
     company_name: 'Agzus Technology Solutions',
     logo_url: null,
   })
-  const portalBrandName = user.platformOwner ? platformBrand.company_name : tenantBrand.name
+  const portalBrandName = user.platformOwner ? platformBrand.company_name : displayTenantName(tenantBrand.name)
   const portalLogoUrl = user.platformOwner ? platformBrand.logo_url : tenantBrand.logo_url
 
   useEffect(() => {
