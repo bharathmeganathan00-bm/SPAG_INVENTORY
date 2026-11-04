@@ -4,7 +4,7 @@ import { fmtD } from '../lib/utils'
 
 const EMPTY_FORM = {
   tenantName: '',
-  adminName: '',
+  managerName: '',
   email: '',
   phone: '',
   password: '',
@@ -47,12 +47,13 @@ function displayBillingStatus(tenant) {
 export default function TenantControl() {
   const [tenants, setTenants] = useState([])
   const [drafts, setDrafts] = useState({})
-  const [admins, setAdmins] = useState({})
+  const [managers, setManagers] = useState({})
   const [form, setForm] = useState(EMPTY_FORM)
   const [loading, setLoading] = useState(true)
   const [creating, setCreating] = useState(false)
   const [savingTenant, setSavingTenant] = useState('')
   const [updatingStatus, setUpdatingStatus] = useState('')
+  const [removingManager, setRemovingManager] = useState('')
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
 
@@ -66,25 +67,25 @@ export default function TenantControl() {
         .order('created_at', { ascending: false }),
       supabase
         .from('app_users')
-        .select('tenant_id,name,email,phone,role,status')
-        .eq('role', 'admin'),
+        .select('id,tenant_id,name,email,phone,role,status')
+        .eq('role', 'manager'),
     ])
 
     if (tenantError || userError) {
       setError(`Unable to load tenant details: ${tenantError?.message || userError?.message}`)
       setTenants([])
-      setAdmins({})
+      setManagers({})
     } else {
       const loadedTenants = tenantRows || []
-      const adminMap = {}
+      const managerMap = {}
       for (const user of userRows || []) {
         if (!user.tenant_id || user.status !== 'active') continue
-        if (!adminMap[user.tenant_id]) adminMap[user.tenant_id] = []
-        adminMap[user.tenant_id].push(user)
+        if (!managerMap[user.tenant_id]) managerMap[user.tenant_id] = []
+        managerMap[user.tenant_id].push(user)
       }
       setTenants(loadedTenants)
       setDrafts(Object.fromEntries(loadedTenants.map(tenant => [tenant.id, toDraft(tenant)])))
-      setAdmins(adminMap)
+      setManagers(managerMap)
     }
     setLoading(false)
   }, [])
@@ -110,7 +111,7 @@ export default function TenantControl() {
       body: {
         ...form,
         tenantName: form.tenantName.trim(),
-        adminName: form.adminName.trim(),
+        managerName: form.managerName.trim(),
         email: form.email.trim(),
         phone: form.phone.trim(),
       },
@@ -131,7 +132,7 @@ export default function TenantControl() {
       return
     }
 
-    setSuccess(`Tenant "${data.tenant.name}" and its client administrator were created.`)
+    setSuccess(`Tenant "${data.tenant.name}" and its first manager were created.`)
     setForm(EMPTY_FORM)
     await loadTenants()
     setCreating(false)
@@ -199,6 +200,41 @@ export default function TenantControl() {
     setUpdatingStatus('')
   }
 
+  async function removeTenantManager(tenant, manager) {
+    if (!window.confirm(`Remove ${manager.name} from ${tenant.name}? Their login will be disabled, and historical records will be preserved.`)) return
+
+    setError('')
+    setSuccess('')
+    setRemovingManager(manager.id)
+
+    try {
+      const { data, error: functionError } = await supabase.functions.invoke('remove-tenant-manager', {
+        body: { managerId: manager.id },
+      })
+
+      if (functionError || data?.error) {
+        let detail = data?.error || functionError?.message || 'Unknown error'
+        if (functionError?.context instanceof Response) {
+          try {
+            const response = await functionError.context.clone().json()
+            if (response?.error) detail = response.error
+          } catch {
+            detail = `Manager removal function returned HTTP ${functionError.context.status}.`
+          }
+        }
+        setError(`Unable to remove ${manager.name}: ${detail}`)
+        return
+      }
+
+      setSuccess(`${manager.name} was removed from ${tenant.name}. Historical records were preserved.`)
+      await loadTenants()
+    } catch (removeError) {
+      setError(`Unable to remove ${manager.name}: ${removeError.message || 'An unexpected error occurred.'}`)
+    } finally {
+      setRemovingManager('')
+    }
+  }
+
   return (
     <div className="mx-auto max-w-6xl space-y-6">
       <header>
@@ -210,21 +246,21 @@ export default function TenantControl() {
       {success && <p role="status" className="rounded-lg border border-green-200 bg-green-50 p-3 text-sm text-green-700">{success}</p>}
 
       <form onSubmit={createTenant} className="grid gap-3 rounded-xl border border-gray-100 bg-white p-5 sm:grid-cols-2">
-        <h2 className="text-base font-semibold text-gray-800 sm:col-span-2">Add a client and its first admin</h2>
+        <h2 className="text-base font-semibold text-gray-800 sm:col-span-2">Add a client and its first manager</h2>
         <label className="text-sm font-medium text-gray-700">
           Client / workspace name
           <input className="input mt-1 w-full" value={form.tenantName} onChange={setField('tenantName')} maxLength={100} required />
         </label>
         <label className="text-sm font-medium text-gray-700">
-          Client admin name
-          <input className="input mt-1 w-full" value={form.adminName} onChange={setField('adminName')} maxLength={100} required />
+          Client manager name
+          <input className="input mt-1 w-full" value={form.managerName} onChange={setField('managerName')} required />
         </label>
         <label className="text-sm font-medium text-gray-700">
-          Admin email
+          Manager email
           <input className="input mt-1 w-full" type="email" value={form.email} onChange={setField('email')} autoComplete="email" />
         </label>
         <label className="text-sm font-medium text-gray-700">
-          Admin phone
+          Manager phone
           <input className="input mt-1 w-full" type="tel" value={form.phone} onChange={setField('phone')} placeholder="+91 9384149660" />
         </label>
         <label className="text-sm font-medium text-gray-700 sm:col-span-2">
@@ -249,7 +285,7 @@ export default function TenantControl() {
           <p className="rounded-xl bg-white p-5 text-sm text-gray-500">No client tenants found.</p>
         ) : tenants.map(tenant => {
           const draft = drafts[tenant.id] || EMPTY_DRAFT
-          const adminList = admins[tenant.id] || []
+          const managerList = managers[tenant.id] || []
           const billingStatus = displayBillingStatus(tenant)
           const isFrozen = tenant.status !== 'active'
           const demoExpired = tenant.is_demo && tenant.demo_ends_on < new Date().toISOString().slice(0, 10)
@@ -264,11 +300,21 @@ export default function TenantControl() {
                   <div className="min-w-0">
                     <h3 className="truncate font-semibold text-gray-800">{tenant.name}</h3>
                     <p className="text-xs text-gray-500">{tenant.slug} · Created {fmtD(tenant.created_at)}</p>
-                    <p className="mt-1 text-sm text-gray-600">
-                      {adminList.length
-                        ? adminList.map(admin => [admin.name, admin.email, admin.phone].filter(Boolean).join(' · ')).join(', ')
-                        : 'No active client admin found'}
-                    </p>
+                    <div className="mt-2 space-y-2">
+                      {managerList.length ? managerList.map(manager => (
+                        <div key={manager.id} className="flex flex-wrap items-center gap-2 text-sm text-gray-600">
+                          <span>{[manager.name, manager.email, manager.phone].filter(Boolean).join(' · ')}</span>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            disabled={Boolean(removingManager)}
+                            onClick={() => removeTenantManager(tenant, manager)}
+                          >
+                            {removingManager === manager.id ? 'Removing…' : 'Delete manager'}
+                          </button>
+                        </div>
+                      )) : <p className="text-sm text-gray-600">No active client manager found</p>}
+                    </div>
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
