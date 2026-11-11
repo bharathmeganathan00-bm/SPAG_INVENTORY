@@ -232,15 +232,58 @@ export default function TechTracker() {
   }
 
   async function submitCompletion() {
-    const job = completeModal
+    let job = completeModal
     const now = new Date().toISOString()
     const totalMins = job.start_time ? Math.round((new Date(now)-new Date(job.start_time))/60000) : 0
+    const cashCollected = compForm.cash_collected === '' ? 0 : Number(compForm.cash_collected)
+    if (!Number.isFinite(cashCollected) || cashCollected < 0) {
+      alert('Enter a valid cash collection amount.')
+      return
+    }
+
+    if (cashCollected > 0) {
+      if (!job.customer_id) {
+        const matchingCustomers = customers.filter(customer =>
+          customer.name?.trim().toLowerCase() === job.customer_name?.trim().toLowerCase()
+        )
+        if (matchingCustomers.length !== 1) {
+          alert('This job is not linked to one unique customer. A manager must relink it before recording a payment.')
+          return
+        }
+
+        const { data: linkedJob, error: linkError } = await supabase
+          .from('jobs')
+          .update({ customer_id: matchingCustomers[0].id })
+          .eq('id', job.id)
+          .eq('status', job.status)
+          .select('id')
+          .maybeSingle()
+        if (linkError || !linkedJob) {
+          alert(`Could not link this job to its customer: ${linkError?.message || 'The job status changed.'}`)
+          return
+        }
+        job = { ...job, customer_id: matchingCustomers[0].id }
+      }
+
+      const { data: payment, error: paymentError } = await supabase.rpc('record_job_cash_collection', {
+        p_job_id: job.id,
+        p_amount: cashCollected,
+      })
+      if (paymentError) {
+        alert(`Could not record cash against the customer's EMI balance: ${paymentError.message}`)
+        return
+      }
+      if (Math.round(Number(payment?.amount) * 100) !== Math.round(cashCollected * 100)) {
+        alert('A different payment amount is already recorded for this job. Contact a manager before completing it.')
+        return
+      }
+    }
     
     // Build service report summary for notes
     const reportSummary = [
       compForm.services_done?.join(', ') ? `Services: ${compForm.services_done.join(', ')}` : null,
       compForm.inv_items?.length ? `Items: ${compForm.inv_items.join(', ')}` : null,
-      compForm.cash_collected ? `Cash: Rs.${compForm.cash_collected}` : null,
+      cashCollected ? `Cash collected toward EMI: Rs.${cashCollected}` : null,
       compForm.tds_raw_water || compForm.tds_permeate ? `TDS: ${compForm.tds_raw_water || '?'}/${compForm.tds_permeate || '?'}` : null,
       compForm.problems_faced ? `Issues: ${compForm.problems_faced}` : null,
     ].filter(Boolean).join(' | ')
@@ -248,7 +291,7 @@ export default function TechTracker() {
     const asNumberOrNull = value => value === '' || value === null ? null : Number(value)
     const completionReport = {
       ...compForm,
-      cash_collected: Number(compForm.cash_collected) || 0,
+      cash_collected: cashCollected,
       as_balls_added: Number(compForm.as_balls_added) || 0,
     }
     const { error: completionError } = await supabase.from('jobs').update({
@@ -270,13 +313,13 @@ export default function TechTracker() {
       as_balls_added: Number(compForm.as_balls_added) || 0,
       permeate_quality: compForm.permeate_quality || null,
       problems_faced: compForm.problems_faced,
-      cash_collected: Number(compForm.cash_collected) || 0,
+      cash_collected: cashCollected,
       tech_sign_name: compForm.tech_sign_name,
       completion_report: completionReport,
       notes: job.notes ? `${job.notes} | Report: ${reportSummary}` : `Report: ${reportSummary}`
     }).eq('id', job.id)
     if (completionError) {
-      alert(`Could not save the job report: ${completionError.message}`)
+      alert(`Could not save the job report: ${completionError.message}${cashCollected > 0 ? ' The payment was recorded and will not be charged again if you retry with the same amount.' : ''}`)
       return
     }
     
@@ -728,9 +771,10 @@ export default function TechTracker() {
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="label">Cash collected (Rs.)</label>
-                <input type="number" className="input" value={compForm.cash_collected}
+                <label className="label">Cash collected toward existing EMI (Rs.)</label>
+                <input type="number" min="0" step="0.01" className="input" value={compForm.cash_collected}
                   onChange={e=>setCompForm(f=>({...f,cash_collected:e.target.value}))} placeholder="0"/>
+                <p className="mt-1 text-xs text-gray-500">This amount is deducted from the customer’s pending EMI balance and added to payment history.</p>
               </div>
               <div>
                 <label className="label">Extra notes</label>

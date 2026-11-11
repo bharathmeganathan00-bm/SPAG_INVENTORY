@@ -134,7 +134,7 @@ export default function Customers() {
     if (customerIds.length > 0) {
       const [purifiersResponse, serviceCallsResponse] = await Promise.all([
         supabase.from('purifiers').select('id,customer_id,model,serial_no,installed_date,interval_days,total_services,status,image_url'),
-        supabase.from('service_calls').select('id,customer_id,pending_amount,call_datetime,total_amount,status,spares_replaced')
+        supabase.from('service_calls').select('id,customer_id,pending_amount,received_amount,call_datetime,total_amount,status,spares_replaced')
       ])
       const purifiersData = purifiersResponse.data || []
       const serviceCallsData = serviceCallsResponse.data || []
@@ -208,7 +208,7 @@ export default function Customers() {
     })
     // Parse this customer's payments out of the payment log (matched by name or mobile)
     const cust = cr.data
-    const payRe = /(?:Due (\d+)|Payment) collected \((₹[\d,]+)\) from (.+?)(?: :: ([^\[]*))?(?: \[([^\]]+)\])?$/
+    const payRe = /(?:Due (\d+)|Payment) collected \((₹[\d,]+(?:\.\d{1,2})?)\) from (.+?)(?: :: ([^\[]*))?(?: \[([^\]]+)\])?$/
     const payments = (payResp.data || [])
       .map(log => {
         const m = (log.description || '').match(payRe)
@@ -239,7 +239,7 @@ export default function Customers() {
       // Calculate pending amount: total - initial
       const initialAmt = Number(form.initial_amount) || 0
       const totalAmount = Number(form.total_amount) || 0
-      const pendingAmt = totalAmount - initialAmt
+      const pendingAmt = Math.max(0, totalAmount - initialAmt)
       
       const custRow = {
         name: form.name,
@@ -297,6 +297,7 @@ export default function Customers() {
         }
       }
       
+      let serviceBalanceError = null
       if (totalAmount > 0) {
         const typeLabel = formType === 'installation' ? 'Installation' : 'Service'
         const sparesInfo = selectedSpares.length > 0
@@ -317,6 +318,7 @@ export default function Customers() {
         
         if (serviceError) {
           console.error('Service call error:', serviceError)
+          serviceBalanceError = serviceError
         }
       }
       
@@ -404,7 +406,9 @@ export default function Customers() {
       setCategorySearch('')
       setSelectedSpares([])
       setForm({ name:'', mobile:'', address:'', area:'', customer_id:'', business_type:activeTab, source:'offline', since: new Date().toISOString().split('T')[0], mention:'', gst_number:'', total_amount:'', initial_amount:'', pending_amount:'', type:'installation', branch: branchFilter === 'all' ? 'branch_1' : branchFilter })
-      alert(`Customer "${form.name}" added successfully!`)
+      alert(serviceBalanceError
+        ? `Customer "${form.name}" was added, but its EMI balance could not be saved: ${serviceBalanceError.message}`
+        : `Customer "${form.name}" added successfully!`)
       load()
     } catch (err) {
       alert('Error: ' + err.message)
@@ -418,9 +422,11 @@ export default function Customers() {
       // Only include valid customer table columns - exclude computed/related fields
       const { id, purifier_model_name, purifiers, service_calls, cabinet_names, pending_amount, total_amount, initial_amount, mention, ...updates } = editModal
 
-      // Keep the stored amounts in sync — the EMI page reads customers.initial_amount / total_amount
-      if (total_amount !== undefined && total_amount !== '' && total_amount !== null) updates.total_amount = Number(total_amount) || 0
-      if (initial_amount !== undefined && initial_amount !== '' && initial_amount !== null) updates.initial_amount = Number(initial_amount) || 0
+      const newTotal = Number(total_amount) || 0
+      const newInitial = Number(initial_amount) || 0
+      const newPending = Math.max(0, newTotal - newInitial)
+      updates.total_amount = newTotal
+      updates.initial_amount = newInitial
 
       let { error: updateError } = await supabase.from('customers').update(updates).eq('id', id)
       // If the gst_number column hasn't been added yet, retry without it
@@ -440,19 +446,43 @@ export default function Customers() {
         return
       }
       
-      // If amounts were edited, update the first service call record
-      if (service_calls && service_calls.length > 0 && (total_amount || initial_amount)) {
-        const firstCall = service_calls[0]
-        const newTotal = Number(total_amount) || Number(firstCall.total_amount) || 0
-        const newInitial = Number(initial_amount) || Number(firstCall.received_amount) || 0
-        const newPending = Math.max(0, newTotal - newInitial)
-        
-        await supabase.from('service_calls').update({
+      const customerCalls = service_calls || []
+      const receivableCall = customerCalls
+        .filter(call => Number(call.pending_amount) > 0)
+        .sort((a, b) => new Date(b.call_datetime) - new Date(a.call_datetime))[0]
+        || customerCalls
+          .slice()
+          .sort((a, b) => new Date(b.call_datetime) - new Date(a.call_datetime))[0]
+
+      if (receivableCall) {
+        const receivedAmount = Math.max(newInitial, Number(receivableCall.received_amount) || 0)
+        const balancePending = Math.max(0, newTotal - receivedAmount)
+        const { error: serviceError } = await supabase.from('service_calls').update({
+          total_amount: newTotal,
+          received_amount: receivedAmount,
+          pending_amount: balancePending,
+          status: balancePending === 0 ? 'complete' : 'pending'
+        }).eq('id', receivableCall.id)
+        if (serviceError) {
+          alert(`Customer details were saved, but the EMI balance could not be updated: ${serviceError.message}`)
+          return
+        }
+      } else if (newPending > 0) {
+        const { error: serviceError } = await supabase.from('service_calls').insert({
+          customer_id: id,
+          call_datetime: new Date().toISOString(),
           total_amount: newTotal,
           received_amount: newInitial,
           pending_amount: newPending,
-          status: newPending === 0 ? 'complete' : 'pending'
-        }).eq('id', firstCall.id)
+          status: 'pending',
+          payment_mode: 'CASH',
+          spares_replaced: 'Customer balance',
+          branch: editModal.branch || inventoryLocation
+        })
+        if (serviceError) {
+          alert(`Customer details were saved, but the EMI balance could not be created: ${serviceError.message}`)
+          return
+        }
       }
       
       await supabase.from('update_log').insert({

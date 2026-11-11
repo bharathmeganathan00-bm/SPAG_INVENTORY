@@ -61,7 +61,7 @@ function AppRoutes() {
         <Route index element={user?.platformOwner ? <Navigate to="/tenant-control" replace /> : <Dashboard />} />
         <Route path="inventory"  element={<Protected roles={['admin','manager']}><Inventory /></Protected>} />
         <Route path="jobs"       element={<Jobs />} />
-        <Route path="tracker"    element={<Protected roles={['admin','manager']}><TechTracker /></Protected>} />
+        <Route path="tracker"    element={<Protected roles={['admin','manager','technician']}><TechTracker /></Protected>} />
         <Route path="analytics"  element={<Protected roles={['admin','manager']}><Analytics /></Protected>} />
         <Route path="customers"  element={<Customers />} />
         <Route path="next-service" element={<NextService />} />

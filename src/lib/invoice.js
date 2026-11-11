@@ -124,7 +124,7 @@ export async function fetchInvoicePayments(supabase, customer) {
     .from('update_log').select('description, logged_at')
     .eq('category', 'payment').order('logged_at', { ascending: true })
   if (error) throw new Error(`Could not load payment history for the invoice: ${error.message}`)
-  const re = /(?:Due (\d+)|Payment) collected \((₹[\d,]+)\) from (.+?)(?: :: ([^\[]*))?(?: \[([^\]]+)\])?$/
+  const re = /(?:Due (\d+)|Payment) collected \((₹[\d,]+(?:\.\d{1,2})?)\) from (.+?)(?: :: ([^\[]*))?(?: \[([^\]]+)\])?$/
   const payments = []
   ;(data || []).forEach(log => {
     const m = (log.description || '').match(re)

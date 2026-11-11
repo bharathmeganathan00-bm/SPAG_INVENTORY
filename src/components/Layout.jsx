@@ -11,7 +11,7 @@ const NAV = [
   { to:'/inventory',   label:'Inventory',    icon:'◈', roles:['admin','manager'] },
   { to:'/enquiry',     label:'Enquiries',    icon:'⌕', roles:['admin','manager'] },
   { to:'/jobs',        label:'Service jobs', icon:'⌁', roles:['admin','manager','technician'] },
-  { to:'/tracker',     label:'Tech Tracker', icon:'◉', roles:['admin','manager'] },
+  { to:'/tracker',     label:'Tech Tracker', icon:'◉', roles:['admin','manager','technician'] },
   { to:'/analytics',   label:'Analytics',    icon:'◉', roles:['manager'] },
   { to:'/customers',   label:'Customers',    icon:'👥', roles:['admin','manager','technician'] },
   { to:'/next-service',label:'Next Service', icon:'◷', roles:['admin','manager','technician'] },

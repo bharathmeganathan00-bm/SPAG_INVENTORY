@@ -63,6 +63,7 @@ export default function Jobs() {
     const totalMinutes = hours * 60 + minutes
     if (totalMinutes === 0) { alert('Please set working hours'); return }
     const payload = {
+      customer_id: form.customer_id || null,
       customer_name: form.customer_name,
       customer_location: form.customer_location,
       assigned_to: form.assigned_to || null,

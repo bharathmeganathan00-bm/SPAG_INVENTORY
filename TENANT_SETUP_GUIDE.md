@@ -27,6 +27,13 @@ including `app_users`, `app_settings`, `branches`, `customers`, `purifiers`,
 The migration keeps the existing data together in `h2o-aqua`; new tenants start
 with their own empty workspace, settings, and branches.
 
+After the tenant foundation is in place, run
+[`supabase/migrations/job_customer_link.sql`](./supabase/migrations/job_customer_link.sql)
+to persist the customer selected when creating a technician job and enable
+technician payments to reduce that customer's existing EMI balance. The
+technician-payment database function records the balance update and payment
+history together, and prevents duplicate collection if job completion is retried.
+
 ## 3. Add platform-owner client controls
 
 After the foundation migration, run

@@ -28,30 +28,50 @@ export default function EMI() {
   async function loadData() {
     setLoading(true)
     
-    // Fetch all service calls with pending amounts
-    const { data: serviceCalls } = await supabase
-      .from('service_calls')
-      .select('id, customer_id, pending_amount, total_amount, received_amount, call_datetime, spares_replaced')
-      .gt('pending_amount', 0)
-      .order('call_datetime', { ascending: false })
-    
-    if (!serviceCalls || serviceCalls.length === 0) {
-      setCustomers([])
-      setLoading(false)
-    } else {
-      // Get unique customer IDs
-      const customerIds = [...new Set(serviceCalls.map(sc => sc.customer_id))]
-      
-      // Fetch customer details
-      const { data: customersData } = await supabase
+    const [{ data: pendingServiceCalls, error: serviceCallsError }, { data: balanceCustomers, error: customersError }] = await Promise.all([
+      supabase
+        .from('service_calls')
+        .select('id, customer_id, pending_amount, total_amount, received_amount, call_datetime, spares_replaced')
+        .gt('pending_amount', 0)
+        .order('call_datetime', { ascending: false }),
+      supabase
         .from('customers')
         .select('*')
         .eq('business_type', 'b2c')
-        .in('id', customerIds)
-      
-      if (!customersData) {
+        .gt('total_amount', 0),
+    ])
+
+    if (serviceCallsError || customersError) {
+      console.error('Unable to load EMI balances:', serviceCallsError?.message || customersError?.message)
+      setCustomers([])
+    } else {
+      const serviceCalls = pendingServiceCalls || []
+      const directBalanceCustomers = balanceCustomers || []
+      const customerIds = [...new Set([
+        ...serviceCalls.map(call => call.customer_id),
+        ...directBalanceCustomers.map(customer => customer.id),
+      ])]
+
+      if (customerIds.length === 0) {
         setCustomers([])
       } else {
+        const [{ data: customersData, error: customerDetailsError }, { data: allCustomerCalls, error: allCallsError }] = await Promise.all([
+          supabase
+            .from('customers')
+            .select('*')
+            .eq('business_type', 'b2c')
+            .in('id', customerIds),
+          supabase
+            .from('service_calls')
+            .select('id, customer_id, pending_amount, total_amount, received_amount, call_datetime, spares_replaced')
+            .in('customer_id', customerIds)
+            .order('call_datetime', { ascending: false }),
+        ])
+
+        if (customerDetailsError || allCallsError) {
+          console.error('Unable to load EMI customer details:', customerDetailsError?.message || allCallsError?.message)
+          setCustomers([])
+        } else {
         // Fetch all payment logs for due dates
         const { data: paymentLogs } = await supabase
           .from('update_log')
@@ -62,14 +82,14 @@ export default function EMI() {
         // Map payment logs by customer name
         const paymentsByCustomer = {}
         paymentLogs?.forEach(log => {
-          const match = log.description.match(/Due (\d+) collected \((₹[^)]+)\) from (.+?)$/)
+          const match = log.description.match(/(?:Due (\d+)|Payment) collected \((₹[\d,]+(?:\.\d{1,2})?)\) from (.+?)(?: :: ([^\[]*))?(?: \[([^\]]+)\])?$/)
           if (match) {
             const customerName = match[3]
             if (!paymentsByCustomer[customerName]) {
               paymentsByCustomer[customerName] = []
             }
             paymentsByCustomer[customerName].push({
-              due_number: parseInt(match[1]),
+              due_number: match[1] ? parseInt(match[1]) : null,
               amount: match[2],
               date: log.logged_at
             })
@@ -100,6 +120,26 @@ export default function EMI() {
             customerServiceMap[sc.customer_id].pendingAmount,
             Number(sc.pending_amount) || 0
           )
+        })
+
+        const serviceCallsByCustomer = {}
+        ;(allCustomerCalls || []).forEach(call => {
+          if (!serviceCallsByCustomer[call.customer_id]) serviceCallsByCustomer[call.customer_id] = []
+          serviceCallsByCustomer[call.customer_id].push(call)
+        })
+
+        // Older customer edits may have saved an amount without creating a service-call
+        // receivable. Use the customer balance only when no service-call history exists.
+        directBalanceCustomers.forEach(customer => {
+          if (serviceCallsByCustomer[customer.id]?.length) return
+          const totalAmount = Number(customer.total_amount) || 0
+          const initialAmount = Number(customer.initial_amount) || 0
+          if (totalAmount <= initialAmount) return
+          customerServiceMap[customer.id] = {
+            totalAmount,
+            receivedAmount: initialAmount,
+            pendingAmount: totalAmount - initialAmount,
+          }
         })
 
         // Fetch notes for customers
@@ -134,13 +174,14 @@ export default function EMI() {
               pending_amount: customerServiceMap[c.id].pendingAmount,
               initial_amount: c.initial_amount || 0, // Keep original initial amount from customer record
               payments: payments,
-              service_calls: custServiceCalls,
+              service_calls: serviceCallsByCustomer[c.id] || custServiceCalls,
               notes: notesByCustomer[c.name] || ''
             }
           })
 
         setCustomers(enrichedCustomers)
       }
+    }
     }
 
     // Load EMI history from update_log payment entries (name + mobile + mode embedded in the text)
@@ -150,7 +191,7 @@ export default function EMI() {
       .eq('category', 'payment')
       .order('logged_at', { ascending: false })
 
-    const re = /(?:Due (\d+)|Payment) collected \((₹[\d,]+)\) from (.+?)(?: :: ([^\[]*))?(?: \[([^\]]+)\])?$/
+    const re = /(?:Due (\d+)|Payment) collected \((₹[\d,]+(?:\.\d{1,2})?)\) from (.+?)(?: :: ([^\[]*))?(?: \[([^\]]+)\])?$/
     setHistoryData((paymentLogs || []).map(log => {
       const m = (log.description || '').match(re)
       return {
@@ -248,40 +289,84 @@ export default function EMI() {
     const { customerId, customerName, dueNumber, dueAmount, mode, date } = collectedModal
     
     // Get the service call for this customer
-    const { data: serviceCall } = await supabase
+    const { data: customer, error: customerError } = await supabase
+      .from('customers')
+      .select('id, name, mobile, branch, total_amount, initial_amount')
+      .eq('id', customerId)
+      .maybeSingle()
+
+    if (customerError || !customer) {
+      alert(`Could not load this customer's balance: ${customerError?.message || 'Customer not found.'}`)
+      return
+    }
+
+    let { data: serviceCall, error: serviceCallError } = await supabase
       .from('service_calls')
       .select('id, received_amount, total_amount')
       .eq('customer_id', customerId)
       .gt('pending_amount', 0)
       .order('call_datetime', { ascending: false })
       .limit(1)
-      .single()
+      .maybeSingle()
     
-    if (!serviceCall) return
+    if (serviceCallError) {
+      alert(`Could not load the service balance: ${serviceCallError.message}`)
+      return
+    }
+    if (!serviceCall) {
+      const { data: createdCall, error: createError } = await supabase
+        .from('service_calls')
+        .insert({
+          customer_id: customerId,
+          call_datetime: new Date().toISOString(),
+          total_amount: Number(customer.total_amount) || 0,
+          received_amount: Number(customer.initial_amount) || 0,
+          pending_amount: Math.max(0, (Number(customer.total_amount) || 0) - (Number(customer.initial_amount) || 0)),
+          status: 'pending',
+          payment_mode: 'CASH',
+          spares_replaced: 'Customer balance',
+          branch: customer.branch || 'branch_1',
+        })
+        .select('id, received_amount, total_amount')
+        .single()
+
+      if (createError || !createdCall) {
+        alert(`Could not create the service balance: ${createError?.message || 'No balance record was returned.'}`)
+        return
+      }
+      serviceCall = createdCall
+    }
     
     const amt = Number(collectedModal.amount) || Number(dueAmount) || 0
     const newReceivedAmount = Number(serviceCall.received_amount || 0) + amt
     const newPendingAmount = Number(serviceCall.total_amount) - newReceivedAmount
     
-    await supabase.from('service_calls').update({
+    const { error: paymentError } = await supabase.from('service_calls').update({
       received_amount: newReceivedAmount,
       pending_amount: Math.max(0, newPendingAmount),
       status: newPendingAmount <= 0 ? 'complete' : 'pending',
       completed_at: newPendingAmount <= 0 ? new Date().toISOString() : null,
       completed_by_name: newPendingAmount <= 0 ? user.name : null,
     }).eq('id', serviceCall.id)
+    if (paymentError) {
+      alert(`Could not update the service balance: ${paymentError.message}`)
+      return
+    }
     
     // Store the selected calendar date at midnight IST so it displays unchanged on the bill.
     const istToday = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
     const loggedAt = new Date(`${date || istToday}T00:00:00+05:30`).toISOString()
 
     const custMobile = customers.find(c => c.id === customerId)?.mobile || ''
-    await supabase.from('update_log').insert({
+    const { error: logError } = await supabase.from('update_log').insert({
       by_user_id: user.id, by_name: user.name, by_role: user.role,
       category: 'payment',
       description: `Due ${dueNumber} collected (${fmtM(amt)}) from ${customerName} :: ${custMobile} [${mode || 'CASH'}]`,
       logged_at: loggedAt
     })
+    if (logError) {
+      alert(`Payment was saved, but its history could not be recorded: ${logError.message}`)
+    }
 
     setCollectedModal(null)
     loadData()
