@@ -81,14 +81,14 @@ Deno.serve(async request => {
   }
 
   const tenantName = typeof input.tenantName === 'string' ? input.tenantName.trim() : ''
-  const adminName = typeof input.adminName === 'string' ? input.adminName.trim() : ''
+  const managerName = typeof input.managerName === 'string' ? input.managerName.trim() : ''
   const email = typeof input.email === 'string' ? input.email.trim().toLowerCase() : ''
   const phone = typeof input.phone === 'string' && input.phone.trim() ? normalizePhone(input.phone) : ''
   const password = typeof input.password === 'string' ? input.password : ''
 
   if (!tenantName || tenantName.length > 100) return jsonResponse({ error: 'Enter a client name up to 100 characters.' }, 400)
-  if (!adminName || adminName.length > 100) return jsonResponse({ error: 'Enter an administrator name up to 100 characters.' }, 400)
-  if (!email && !phone) return jsonResponse({ error: 'Enter the client administrator email, phone, or both.' }, 400)
+  if (!managerName) return jsonResponse({ error: 'Enter a manager name.' }, 400)
+  if (!email && !phone) return jsonResponse({ error: 'Enter the manager email, phone, or both.' }, 400)
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return jsonResponse({ error: 'Enter a valid email address.' }, 400)
   }
@@ -147,7 +147,7 @@ Deno.serve(async request => {
     user_metadata: { name: string }
   } = {
     password,
-    user_metadata: { name: adminName },
+    user_metadata: { name: managerName },
   }
   if (email) {
     newUser.email = email
@@ -166,22 +166,22 @@ Deno.serve(async request => {
     if (deleteBranchesError) console.error('Could not roll back client branches:', deleteBranchesError.message)
     const { error: deleteTenantError } = await adminClient.from('tenants').delete().eq('id', tenant.id)
     if (deleteTenantError) console.error('Could not roll back tenant after Auth user creation failed:', deleteTenantError.message)
-    return jsonResponse({ error: createError?.message || 'Supabase did not return the client administrator account.' }, 400)
+    return jsonResponse({ error: createError?.message || 'Supabase did not return the client manager account.' }, 400)
   }
 
   const { error: profileError } = await adminClient.from('app_users').upsert({
     id: created.user.id,
-    name: adminName,
+    name: managerName,
     phone: phone || null,
     email: email || null,
-    role: 'admin',
+    role: 'manager',
     area: 'ALL',
     status: 'active',
     tenant_id: tenant.id,
   }, { onConflict: 'id' })
 
   if (profileError) {
-    console.error('Client administrator profile creation failed:', profileError.message)
+    console.error('Client manager profile creation failed:', profileError.message)
     const { error: deleteUserError } = await adminClient.auth.admin.deleteUser(created.user.id)
     if (deleteUserError) console.error('Could not roll back client Auth user:', deleteUserError.message)
     const { error: deleteSettingsError } = await adminClient.from('app_settings').delete().eq('tenant_id', tenant.id)
@@ -190,11 +190,11 @@ Deno.serve(async request => {
     if (deleteBranchesError) console.error('Could not roll back client branches:', deleteBranchesError.message)
     const { error: deleteTenantError } = await adminClient.from('tenants').delete().eq('id', tenant.id)
     if (deleteTenantError) console.error('Could not roll back tenant after profile creation failed:', deleteTenantError.message)
-    return jsonResponse({ error: `Client administrator profile creation failed: ${profileError.message}` }, 500)
+    return jsonResponse({ error: `Client manager profile creation failed: ${profileError.message}` }, 500)
   }
 
   return jsonResponse({
     tenant: { id: tenant.id, name: tenant.name, slug: tenant.slug },
-    admin: { id: created.user.id, name: adminName, email: email || null, phone: phone || null },
+    manager: { id: created.user.id, name: managerName, email: email || null, phone: phone || null },
   }, 201)
 })

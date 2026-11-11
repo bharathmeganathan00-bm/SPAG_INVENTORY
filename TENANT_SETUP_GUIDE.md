@@ -99,13 +99,14 @@ supabase login
 supabase link --project-ref YOUR_PROJECT_REF
 supabase functions deploy create-team-user
 supabase functions deploy create-tenant
+supabase functions deploy remove-tenant-manager
 ```
 
 The functions use Supabase's server-side `SUPABASE_SERVICE_ROLE_KEY`. Never put
 that key in `.env`, browser code, or a client-facing document. The
-`create-tenant` function creates a tenant and its first client admin; the
-existing `create-team-user` function lets an active client admin create
-accounts only inside that admin's tenant.
+`create-tenant` function creates a tenant and its first manager; the existing
+`create-team-user` function lets an active tenant manager or admin create
+manager, admin, and technician accounts only inside their tenant.
 
 Email/phone identities are managed by Supabase Auth and must be globally unique
 within this Supabase project.
@@ -123,13 +124,14 @@ workspace settings.
 Sign out and back in after migration. As platform owner:
 
 1. Open **Client management**.
-2. Create a tenant with the client name and first admin's contact and temporary
+2. Create a tenant with the client name and first manager's contact and temporary
    password. Share the password securely.
-3. Give the client admin the app URL. They can create technicians/managers in
-   **Team accounts**.
-4. The client admin can open **Settings** to change their workspace name/logo.
-5. Manage workspace branding, demo expiry, monthly plan and payment dates, and
-   freeze/reactivate access from **Client management**.
+3. Give the client manager the app URL. They can create admins, managers, and
+   technicians in **Team accounts**.
+4. A tenant admin can open **Settings** to change their workspace name/logo.
+5. Manage workspace branding, demo expiry, monthly plan and payment dates,
+   freeze/reactivate access, or disable a manager from **Client management**.
+   Removing a manager disables their login and preserves their historical records.
 
 Tenant data separation is enforced by Postgres row-level security. The app
 header and document title use the signed-in tenant's branding. The unauthenticated
@@ -138,7 +140,7 @@ login screen remains platform-branded because no tenant is known until sign-in.
 ## 9. Verify tenant separation
 
 Create a test tenant and test accounts before onboarding paying clients. Confirm
-that a client admin can see its own data and staff, cannot access
+that a client manager can see its own data and staff, cannot access
 `/tenant-control`, and cannot read another tenant's customer/stock/job data.
 As platform owner, confirm client contact details and settings load, subscription
 fields save, demos expire as expected, and freeze/reactivate blocks and restores
