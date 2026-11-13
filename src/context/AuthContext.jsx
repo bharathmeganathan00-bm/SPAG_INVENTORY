@@ -90,6 +90,23 @@ export function AuthProvider({ children }) {
     }
   }, [loadProfile])
 
+  useEffect(() => {
+    if (!user || user.platformOwner || !user.tenant_id) return undefined
+
+    let active = true
+    const recordActivity = async () => {
+      const { error } = await supabase.rpc('record_tenant_activity')
+      if (error && active) console.error('Unable to record workspace activity:', error.message)
+    }
+
+    void recordActivity()
+    const intervalId = window.setInterval(recordActivity, 5 * 60 * 1000)
+    return () => {
+      active = false
+      window.clearInterval(intervalId)
+    }
+  }, [user?.platformOwner, user?.tenant_id])
+
   const login = async (phone, password) => {
     setLoading(true)
     const loginId = phone.trim()

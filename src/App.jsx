@@ -24,14 +24,15 @@ import NextService from './pages/NextService'
 import Settings from './pages/Settings'
 import TenantControl from './pages/TenantControl'
 import PlatformSettings from './pages/PlatformSettings'
+import TenantActivity from './pages/TenantActivity'
 
 function Protected({ children, roles }) {
   const { user, loading } = useAuth()
   const { pathname } = useLocation()
   if (loading) return <div className="min-h-screen flex items-center justify-center text-gray-500">Loading…</div>
   if (!user) return <Navigate to="/login" replace />
-  if (user.platformOwner && !['/tenant-control', '/owner-settings'].includes(pathname)) {
-    return <Navigate to="/tenant-control" replace />
+  if (user.platformOwner && !['/tenant-control', '/tenant-activity', '/owner-settings'].includes(pathname)) {
+    return <Navigate to="/tenant-activity" replace />
   }
   if (roles && !roles.includes(user.role) && !user.platformOwner) return <Navigate to="/" replace />
   return children
@@ -58,7 +59,7 @@ function AppRoutes() {
       <Route path="/qr-scanner" element={<QRScanner />} />
       
       <Route path="/" element={<Protected><Layout /></Protected>}>
-        <Route index element={user?.platformOwner ? <Navigate to="/tenant-control" replace /> : <Dashboard />} />
+        <Route index element={user?.platformOwner ? <Navigate to="/tenant-activity" replace /> : <Dashboard />} />
         <Route path="inventory"  element={<Protected roles={['admin','manager']}><Inventory /></Protected>} />
         <Route path="jobs"       element={<Jobs />} />
         <Route path="tracker"    element={<Protected roles={['admin','manager','technician']}><TechTracker /></Protected>} />
@@ -67,6 +68,7 @@ function AppRoutes() {
         <Route path="next-service" element={<NextService />} />
         <Route path="settings" element={<Protected roles={['admin']}><Settings /></Protected>} />
         <Route path="tenant-control" element={<PlatformOwnerOnly><TenantControl /></PlatformOwnerOnly>} />
+        <Route path="tenant-activity" element={<PlatformOwnerOnly><TenantActivity /></PlatformOwnerOnly>} />
         <Route path="owner-settings" element={<PlatformOwnerOnly><PlatformSettings /></PlatformOwnerOnly>} />
         <Route path="emi"        element={<EMI />} />
         <Route path="updates"    element={<Protected roles={['admin','manager']}><Updates /></Protected>} />

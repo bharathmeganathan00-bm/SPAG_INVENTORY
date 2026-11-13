@@ -17,6 +17,7 @@ const NAV = [
   { to:'/next-service',label:'Next Service', icon:'◷', roles:['admin','manager','technician'] },
   { to:'/settings',    label:'Settings',     icon:'⚙', roles:['admin'] },
   { to:'/tenant-control', label:'Client management', icon:'▣', platformOnly:true },
+  { to:'/tenant-activity', label:'Tenant activity', icon:'◉', platformOnly:true },
   { to:'/owner-settings', label:'Platform settings', icon:'⚙', platformOnly:true },
   { to:'/emi',         label:'EMI',          icon:'💳', roles:['admin','manager'] },
   { to:'/updates',     label:'Updates',      icon:'◑', roles:['admin','manager'] },
@@ -28,7 +29,7 @@ const NAV = [
 
 // Pages where the B2C/B2B mode is irrelevant — hide the top-right business badge there.
 const HIDE_BUSINESS_BADGE = new Set([
-  '/leave-permission', '/enquiry', '/jobs', '/tracker', '/settings', '/tenant-control', '/owner-settings',
+  '/leave-permission', '/enquiry', '/jobs', '/tracker', '/settings', '/tenant-control', '/tenant-activity', '/owner-settings',
 ])
 
 const PAGE_LABELS = Object.fromEntries(NAV.map(item => [item.to, item.label]))
@@ -153,8 +154,8 @@ export default function Layout() {
 
   const handleLogout = () => { logout(); navigate('/login') }
 
-  if (user.platformOwner && !['/tenant-control', '/owner-settings'].includes(pathname)) {
-    return <Navigate to="/tenant-control" replace />
+  if (user.platformOwner && !['/tenant-control', '/tenant-activity', '/owner-settings'].includes(pathname)) {
+    return <Navigate to="/tenant-activity" replace />
   }
 
   const visible = user.platformOwner

@@ -57,6 +57,15 @@ and support-contact settings plus a public-read logo bucket with owner-only
 uploads. The **Platform settings** page lets you change the platform name, logo,
 support email, and support phone; these do not change any client's branding.
 
+Run [`supabase/migrations/tenant_activity_tracking.sql`](./supabase/migrations/tenant_activity_tracking.sql)
+after the tenant foundation and tenant management migrations to enable the
+**Tenant activity** page. Signed-in tenant workspaces record a last-seen
+heartbeat on entry and every five minutes. The page shows the most recently
+active user, active/total users, customer/job/service-call/inventory counts,
+record activity, and subscription details. Activity is grouped as active in
+the last 7 days, at risk after 7 days, or inactive after 30 days or with no
+recorded session. Only platform owners can read these tenant-level summaries.
+
 ## 5. Make your account the platform owner
 
 Use the email or phone you already use to sign in to find your profile:
@@ -94,7 +103,7 @@ The platform-owner role is stored in `platform_admins`, not in a client-editable
 profile field. The account's `app_users.role` remains `admin` for compatibility
 with the existing staff-role constraint; the app displays **Platform Owner**
 when the account is in `platform_admins`. Only a profile in that table sees
-**Client tenants**. Do not change `app_users.role` to `owner`.
+platform-owner pages. Do not change `app_users.role` to `owner`.
 
 ## 6. Deploy the Edge Functions
 
@@ -120,11 +129,12 @@ within this Supabase project.
 
 ## 7. Use the owner portal
 
-After applying the platform settings migration and deploying the frontend, sign
-in as the platform owner. **Client management** opens the tenant overview and
-**Platform settings** lets you update the Agzus Technology Solutions name, logo,
-and support contacts. These platform settings are separate from each client's
-workspace settings.
+After applying the platform settings and tenant activity migrations and
+deploying the frontend, sign in as the platform owner. **Tenant activity** shows
+workspace engagement and usage, **Client management** opens tenant configuration,
+and **Platform settings** lets you update the Agzus Technology Solutions name,
+logo, and support contacts. These platform settings are separate from each
+client's workspace settings.
 
 ## 8. Create client workspaces and apply branding
 
