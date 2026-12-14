@@ -464,7 +464,7 @@ export default function Attendance() {
           )}
           <div className="flex flex-wrap justify-center gap-2">
             {qrImage && (
-              <a className="btn" href={qrImage} download="h2o-attendance-qr.png">Download QR</a>
+              <a className="btn" href={qrImage} download="spag-attendance-qr.png">Download QR</a>
             )}
             {!qrToken && (
               <button className="btn btn-primary" onClick={createAttendanceQr} disabled={loading}>

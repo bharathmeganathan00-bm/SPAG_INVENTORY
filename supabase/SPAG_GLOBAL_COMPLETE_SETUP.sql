@@ -1,4 +1,4 @@
--- Consolidated fresh-project setup for the H2O inventory system.
+-- Consolidated fresh-project setup for the SPAGGLOBAL INVENTORY system.
 -- Run once in a NEW, empty Supabase project. This script includes demo seed data.
 -- Do not run against an existing or production database; use individual
 -- migration files for databases that already contain application data.
@@ -6,7 +6,7 @@
 
 -- 1. Base application schema and Auth/storage setup.
 
--- H2O Water Purifier - fresh Supabase project setup
+-- SPAGGLOBAL INVENTORY - fresh Supabase project setup
 -- Run only in the NEW, empty Supabase project. This script does not drop data.
 -- Phone/password accounts must be created in Supabase Authentication; passwords
 -- are intentionally never stored in public.app_users.
@@ -743,9 +743,9 @@ on conflict do nothing;
 
 insert into public.products (type, name, model, description, category, price)
 values
-  ('b2c', 'Domestic RO Water Purifier', 'H2O-RO-01', 'Sample domestic RO purifier', 'Purifier', 12500),
-  ('b2c', 'Annual Maintenance Kit', 'H2O-AMC-01', 'Sample annual service kit', 'Spare Parts', 2200),
-  ('b2b', 'Commercial RO Water Purifier', 'H2O-CRO-250', 'Sample commercial RO system', 'Purifier', 48000)
+  ('b2c', 'Domestic RO Water Purifier', 'SPAG-RO-01', 'Sample domestic RO purifier', 'Purifier', 12500),
+  ('b2c', 'Annual Maintenance Kit', 'SPAG-AMC-01', 'Sample annual service kit', 'Spare Parts', 2200),
+  ('b2b', 'Commercial RO Water Purifier', 'SPAG-CRO-250', 'Sample commercial RO system', 'Purifier', 48000)
 on conflict do nothing;
 
 insert into public.customers
@@ -756,10 +756,10 @@ values
 
 insert into public.service_calls
   (customer_id, call_datetime, total_amount, received_amount, pending_amount, payment_mode, status, spares_replaced)
-select id, now() - interval '12 days', 15000, 5000, 10000, 'CASH', 'complete', 'H2O-RO-01 (x1)'
+select id, now() - interval '12 days', 15000, 5000, 10000, 'CASH', 'complete', 'SPAG-RO-01 (x1)'
 from public.customers where mobile = '0000000001'
 union all
-select id, now() - interval '3 days', 48000, 12000, 36000, 'UPI', 'pending', 'H2O-CRO-250 (x1)'
+select id, now() - interval '3 days', 48000, 12000, 36000, 'UPI', 'pending', 'SPAG-CRO-250 (x1)'
 from public.customers where mobile = '0000000002';
 
 insert into public.emi_plans
@@ -816,7 +816,7 @@ select 'Sample Technician', id, name, category, business, 5, 3, 'Setup sample'
 from public.stock where name = 'Sediment Filter 10 inch';
 
 insert into public.update_log (by_name, by_role, category, description, extra)
-values ('Setup sample', 'admin', 'settings', 'Sample H2O setup data loaded', 'Demo record');
+values ('Setup sample', 'admin', 'settings', 'Sample SPAGGLOBAL setup data loaded', 'Demo record');
 
 grant usage on schema public to authenticated;
 grant select, insert, update, delete on all tables in schema public to authenticated;
@@ -860,14 +860,14 @@ insert into storage.buckets (id, name, public)
 values ('product-images', 'product-images', true)
 on conflict (id) do nothing;
 
-create policy "Team can upload H2O product images"
+create policy "Team can upload SPAGGLOBAL product images"
   on storage.objects for insert to authenticated
   with check (bucket_id in ('purifier-images', 'product-images') and public.is_active_app_user());
-create policy "Team can update H2O product images"
+create policy "Team can update SPAGGLOBAL product images"
   on storage.objects for update to authenticated
   using (bucket_id in ('purifier-images', 'product-images') and public.is_active_app_user())
   with check (bucket_id in ('purifier-images', 'product-images') and public.is_active_app_user());
-create policy "Team can delete H2O product images"
+create policy "Team can delete SPAGGLOBAL product images"
   on storage.objects for delete to authenticated
   using (bucket_id in ('purifier-images', 'product-images') and public.is_active_app_user());
 
@@ -1256,7 +1256,7 @@ begin
     raise exception 'Only an active admin or manager can create the attendance QR.';
   end if;
 
-  perform pg_advisory_xact_lock(hashtextextended('h2o-attendance-qr', 0));
+  perform pg_advisory_xact_lock(hashtextextended('spag-attendance-qr', 0));
 
   select value
     into attendance_qr
@@ -1264,7 +1264,7 @@ begin
   where key = 'attendance_qr_value';
 
   if attendance_qr is null or btrim(attendance_qr) = '' then
-    attendance_qr := 'H2O-ATTENDANCE:' || gen_random_uuid()::text;
+    attendance_qr := 'SPAG-ATTENDANCE:' || gen_random_uuid()::text;
 
     insert into public.app_settings (key, value)
     values ('attendance_qr_value', attendance_qr)
@@ -1302,7 +1302,7 @@ values ('attendance_qr_value', '')
 on conflict (key) do nothing;
 
 -- Manager job assignments, atomic claims for general jobs, and job audit history.
--- Run after the H2O schema has been installed.
+-- Run after the SPAGGLOBAL schema has been installed.
 
 alter table public.jobs
   add column if not exists assigned_to_name text,
@@ -1670,7 +1670,7 @@ select 'emi_history ready ✓' as status;
 
 -- 5. Tenant isolation and tenant-aware RPCs.
 
--- Tenant foundation for the existing ATS application.
+-- Tenant foundation for the SPAGGLOBAL INVENTORY application.
 -- Run after the current schema/auth migrations. Existing records are assigned
 -- to the first tenant; do not run the destructive schema.sql setup afterward.
 
@@ -1685,7 +1685,7 @@ create table if not exists public.tenants (
 );
 
 insert into public.tenants (name, slug)
-values ('ATS', 'h2o-aqua')
+values ('SPAGGLOBAL INVENTORY', 'spag-global')
 on conflict (slug) do nothing;
 
 create table if not exists public.platform_admins (
@@ -1858,7 +1858,7 @@ declare
 begin
   select id into strict v_tenant_id
   from public.tenants
-  where slug = 'h2o-aqua';
+  where slug = 'spag-global';
 
   for v_table in
     select c.relname
@@ -2027,7 +2027,7 @@ cross join (values
   ('b2b_monthly_target', '3500000'),
   ('attendance_qr_value', '')
 ) as settings(key, value)
-where tenants.slug = 'h2o-aqua'
+where tenants.slug = 'spag-global'
 on conflict (tenant_id, key) do nothing;
 
 do $$
@@ -2063,7 +2063,7 @@ cross join (values
   ('branch_1', 'Main Branch'),
   ('head_office', 'Head Office')
 ) as branches(id, name)
-where tenants.slug = 'h2o-aqua'
+where tenants.slug = 'spag-global'
 on conflict (tenant_id, id) do nothing;
 
 -- A view owned by a privileged role can otherwise bypass RLS on its source
@@ -2329,7 +2329,7 @@ begin
     and key = 'attendance_qr_value';
 
   if attendance_qr is null or btrim(attendance_qr) = '' then
-    attendance_qr := 'H2O-ATTENDANCE:' || gen_random_uuid()::text;
+    attendance_qr := 'SPAG-ATTENDANCE:' || gen_random_uuid()::text;
 
     insert into public.app_settings (tenant_id, key, value)
     values (current_workspace_id, 'attendance_qr_value', attendance_qr)
@@ -2734,7 +2734,7 @@ grant execute on function public.update_tenant_management(
 
 create table if not exists public.platform_settings (
   id text primary key check (id = 'global'),
-  company_name text not null default 'Agzus Technology Solutions',
+  company_name text not null default 'SPAGGLOBAL INVENTORY',
   logo_url text,
   support_email text not null default '',
   support_phone text not null default '',
@@ -2966,3 +2966,141 @@ $$;
 
 revoke all on function public.record_job_cash_collection(uuid, numeric) from public, anon;
 grant execute on function public.record_job_cash_collection(uuid, numeric) to authenticated;
+
+-- 9. Tenant activity tracking used by the current sign-in flow and owner portal.
+-- Depends on tenant_platform_foundation.sql and tenant_management_controls.sql.
+create table if not exists public.tenant_activity (
+  tenant_id uuid primary key references public.tenants(id) on delete cascade,
+  last_seen_at timestamptz not null default now(),
+  last_seen_user_id uuid references public.app_users(id) on delete set null,
+  last_seen_user_name text,
+  last_seen_user_role text
+);
+
+alter table public.tenant_activity enable row level security;
+drop policy if exists tenant_activity_platform_read on public.tenant_activity;
+create policy tenant_activity_platform_read
+  on public.tenant_activity for select to authenticated
+  using (public.is_platform_owner());
+
+revoke all on public.tenant_activity from anon, authenticated;
+grant select on public.tenant_activity to authenticated;
+
+create or replace function public.record_tenant_activity()
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_tenant_id uuid := public.current_tenant_id();
+  v_user_id uuid := (select auth.uid());
+  v_user_name text;
+  v_user_role text;
+begin
+  if v_tenant_id is null or v_user_id is null then
+    raise exception 'An active tenant user is required to record workspace activity.'
+      using errcode = '42501';
+  end if;
+
+  select au.name, au.role
+    into v_user_name, v_user_role
+  from public.app_users au
+  where au.id = v_user_id
+    and au.tenant_id = v_tenant_id
+    and au.status = 'active';
+
+  if not found then
+    raise exception 'An active tenant user is required to record workspace activity.'
+      using errcode = '42501';
+  end if;
+
+  insert into public.tenant_activity (
+    tenant_id, last_seen_at, last_seen_user_id, last_seen_user_name, last_seen_user_role
+  ) values (
+    v_tenant_id, now(), v_user_id, v_user_name, v_user_role
+  )
+  on conflict (tenant_id) do update
+  set last_seen_at = excluded.last_seen_at,
+      last_seen_user_id = excluded.last_seen_user_id,
+      last_seen_user_name = excluded.last_seen_user_name,
+      last_seen_user_role = excluded.last_seen_user_role;
+end;
+$$;
+
+revoke all on function public.record_tenant_activity() from public, anon;
+grant execute on function public.record_tenant_activity() to authenticated;
+
+create or replace function public.get_platform_tenant_activity()
+returns table (
+  tenant_id uuid,
+  name text,
+  slug text,
+  status text,
+  created_at timestamptz,
+  plan_name text,
+  monthly_price numeric,
+  billing_status text,
+  billing_due_date date,
+  last_payment_date date,
+  is_demo boolean,
+  demo_ends_on date,
+  last_seen_at timestamptz,
+  last_seen_user_name text,
+  last_seen_user_role text,
+  active_user_count bigint,
+  total_user_count bigint,
+  customer_count bigint,
+  job_count bigint,
+  service_call_count bigint,
+  stock_count bigint,
+  last_data_activity timestamptz
+)
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+begin
+  if not public.is_platform_owner() then
+    raise exception 'Only the platform owner can view tenant activity.'
+      using errcode = '42501';
+  end if;
+
+  return query
+  select
+    t.id,
+    t.name,
+    t.slug,
+    t.status,
+    t.created_at,
+    t.plan_name,
+    t.monthly_price,
+    t.billing_status,
+    t.billing_due_date,
+    t.last_payment_date,
+    t.is_demo,
+    t.demo_ends_on,
+    activity.last_seen_at,
+    activity.last_seen_user_name,
+    activity.last_seen_user_role,
+    (select count(*) from public.app_users au where au.tenant_id = t.id and au.status = 'active'),
+    (select count(*) from public.app_users au where au.tenant_id = t.id),
+    (select count(*) from public.customers c where c.tenant_id = t.id),
+    (select count(*) from public.jobs j where j.tenant_id = t.id),
+    (select count(*) from public.service_calls sc where sc.tenant_id = t.id),
+    (select count(*) from public.stock s where s.tenant_id = t.id),
+    greatest(
+      (select max(c.created_at) from public.customers c where c.tenant_id = t.id),
+      (select max(j.created_at) from public.jobs j where j.tenant_id = t.id),
+      (select max(sc.created_at) from public.service_calls sc where sc.tenant_id = t.id),
+      (select max(s.last_updated_at) from public.stock s where s.tenant_id = t.id)
+    )
+  from public.tenants t
+  left join public.tenant_activity activity on activity.tenant_id = t.id
+  order by t.created_at desc;
+end;
+$$;
+
+revoke all on function public.get_platform_tenant_activity() from public, anon;
+grant execute on function public.get_platform_tenant_activity() to authenticated;

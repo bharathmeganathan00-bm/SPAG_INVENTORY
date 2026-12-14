@@ -238,7 +238,7 @@ export default function TenantControl() {
   return (
     <div className="mx-auto max-w-6xl space-y-6">
       <header>
-        <h1 className="text-xl font-bold text-gray-800">Agzus Technology Solutions</h1>
+        <h1 className="text-xl font-bold text-gray-800">SPAGGLOBAL INVENTORY</h1>
         <p className="mt-1 text-sm text-gray-500">Client management · Manage workspace branding, demo access, subscriptions, and account freezes.</p>
       </header>
 

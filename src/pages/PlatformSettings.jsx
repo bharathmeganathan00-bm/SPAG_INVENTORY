@@ -3,7 +3,7 @@ import { supabase } from '../lib/supabase'
 
 const EMPTY_SETTINGS = {
   id: 'global',
-  company_name: 'Agzus Technology Solutions',
+  company_name: 'SPAGGLOBAL INVENTORY',
   logo_url: null,
   support_email: '',
   support_phone: '',
@@ -108,7 +108,7 @@ export default function PlatformSettings() {
     <div className="mx-auto max-w-2xl space-y-5">
       <header>
         <h1 className="text-xl font-bold text-gray-800">Platform settings</h1>
-        <p className="mt-1 text-sm text-gray-500">Manage Agzus Technology Solutions branding and contact details. These settings do not change client workspace branding.</p>
+        <p className="mt-1 text-sm text-gray-500">Manage SPAGGLOBAL INVENTORY branding and contact details. These settings do not change client workspace branding.</p>
       </header>
 
       {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</p>}

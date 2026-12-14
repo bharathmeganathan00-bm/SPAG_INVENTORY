@@ -372,7 +372,7 @@ export default function EMI() {
     loadData()
   }
 
-  // Download an EMI bill using the shared ATS template, with an
+  // Download an EMI bill using the shared SPAGGLOBAL INVENTORY template, with an
   // EMI breakdown showing Initial Paid, each Due (paid / remaining) and the
   // Balance still to pay. Custom partial payments are reflected automatically.
   async function downloadBill(customer) {

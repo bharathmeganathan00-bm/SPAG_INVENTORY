@@ -1,6 +1,6 @@
 // ===========================================================================
 // Shared invoice / bill generation — used by Customers page and EMI page so
-// both produce the same ATS bill template.
+// both produce the same SPAGGLOBAL INVENTORY bill template.
 //
 //  - Fixed company + bank details (never change).
 //  - Only the customer details + purchased items + payment breakdown vary.
@@ -10,7 +10,7 @@
 
 // Fill in the new company's verified billing details before issuing invoices.
 export const COMPANY = {
-  name:   'ATS',
+  name:   'SPAGGLOBAL INVENTORY',
   addr:   '',
   phone:  '',
   email:  '',
@@ -75,7 +75,7 @@ export async function ensureInvoiceNo(supabase, customer) {
   const { data: rows } = await supabase.from('customers').select('invoice_no').not('invoice_no', 'is', null)
   let max = 0
   ;(rows || []).forEach(r => { const m = (r.invoice_no || '').match(/(\d+)\s*$/); if (m) max = Math.max(max, parseInt(m[1])) })
-  const invNo   = `ATS-B-${String(max + 1).padStart(4, '0')}`
+  const invNo   = `SPAG-B-${String(max + 1).padStart(4, '0')}`
   const invDate = new Date().toISOString().split('T')[0]
   const { error } = await supabase.from('customers')
     .update({ invoice_no: invNo, invoice_date: invDate }).eq('id', customer.id)
@@ -214,7 +214,8 @@ export function buildInvoiceHTML({ invNo, dateStr, isPaid, custName, custAddr, c
   .head{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:3px solid #0f1f3d;padding-bottom:16px;margin-bottom:22px}
   .co-name{font-size:22px;font-weight:bold;color:#0f1f3d}
   .co-meta{color:#4b5563;font-size:11px;line-height:1.7;margin-top:5px}
-  .brand-mark{width:58px;height:58px;border-radius:14px;background:#0891b2;color:#fff;display:flex;align-items:center;justify-content:center;font-size:19px;font-weight:bold}
+  .brand-mark{width:58px;height:58px;border-radius:14px;background:#fff;border:1px solid #e5e7eb;display:flex;align-items:center;justify-content:center;overflow:hidden}
+  .brand-mark img{width:100%;height:100%;object-fit:contain}
   .title{font-size:28px;font-weight:bold;color:#0f1f3d;margin-bottom:16px;letter-spacing:.5px}
   .meta{display:flex;gap:12px;margin-bottom:20px}
   .meta .box{flex:1;border:1px solid #e5e7eb;border-radius:8px;padding:10px 14px}
@@ -251,7 +252,7 @@ export function buildInvoiceHTML({ invNo, dateStr, isPaid, custName, custAddr, c
       <div class="co-name">${COMPANY.name}</div>
       ${companyMeta ? `<div class="co-meta">${companyMeta}</div>` : ''}
     </div>
-    <div class="brand-mark" aria-label="ATS">ATS</div>
+    <div class="brand-mark" aria-label="SPAGGLOBAL INVENTORY"><img src="/spag-global-logo.png" alt="" /></div>
   </div>
   <div class="title">INVOICE</div>
   <div class="meta">

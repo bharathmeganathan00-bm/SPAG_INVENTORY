@@ -23,38 +23,28 @@ export default function Login() {
         <div className="pointer-events-none absolute -right-20 top-40 h-[28rem] w-[28rem] rounded-full border border-white/10" />
         <div className="pointer-events-none absolute -right-4 top-56 h-[20rem] w-[20rem] rounded-full border border-white/10" />
         <div className="relative flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/20 text-[#8ad0c8]" aria-hidden="true">
-            <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth="1.8">
-              <path d="M12 3.5S6.5 10 6.5 14a5.5 5.5 0 0 0 11 0c0-4-5.5-10.5-5.5-10.5Z" />
-              <path d="M9.5 15.5a2.5 2.5 0 0 0 2.5 2" />
-            </svg>
-          </div>
-          <span className="font-bold tracking-tight">ATS</span>
+          <img src="/spag-global-logo.png" alt="SPAGGLOBAL INVENTORY" className="h-12 w-12 rounded-full border border-white/20 object-contain" />
+          <span className="font-bold tracking-tight">SPAGGLOBAL INVENTORY</span>
         </div>
         <div className="relative max-w-xl">
-          <p className="mb-5 text-xs font-bold uppercase tracking-[0.2em] text-[#7cc4bb]">RO shop operations</p>
-          <h1 className="text-5xl font-semibold leading-[1.08] tracking-tight xl:text-6xl">Good water.<br />Well managed.</h1>
+          <p className="mb-5 text-xs font-bold uppercase tracking-[0.2em] text-[#7cc4bb]">Inventory operations</p>
+          <h1 className="text-5xl font-semibold leading-[1.08] tracking-tight xl:text-6xl">Stock.<br />Service. Sales.</h1>
           <p className="mt-6 max-w-md text-base leading-7 text-white/70">
-            One clear view of the service work, stock, and customer care behind every clean-water install.
+            One clear view of service work, stock, customers, and business operations.
           </p>
           <div className="mt-10 flex items-center gap-3 text-sm text-white/75">
             <span className="text-lg text-[#7cc4bb]" aria-hidden="true">≋</span>
             Service, stock &amp; sales in sync
           </div>
         </div>
-        <p className="relative text-xs text-white/50">A calmer way to run your water business.</p>
+        <p className="relative text-xs text-white/50">A clearer way to run your inventory business.</p>
       </section>
 
       <section className="flex min-h-screen items-center justify-center px-5 py-10 sm:px-8">
         <div className="w-full max-w-md">
           <div className="mb-10 flex items-center gap-3 lg:hidden">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-light text-brand" aria-hidden="true">
-              <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth="1.8">
-                <path d="M12 3.5S6.5 10 6.5 14a5.5 5.5 0 0 0 11 0c0-4-5.5-10.5-5.5-10.5Z" />
-                <path d="M9.5 15.5a2.5 2.5 0 0 0 2.5 2" />
-              </svg>
-            </div>
-            <span className="font-bold tracking-tight text-slate-800">ATS</span>
+            <img src="/spag-global-logo.png" alt="SPAGGLOBAL INVENTORY" className="h-10 w-10 rounded-full object-contain" />
+            <span className="font-bold tracking-tight text-slate-800">SPAGGLOBAL INVENTORY</span>
           </div>
           <p className="mb-3 text-xs font-bold uppercase tracking-[0.18em] text-brand">Staff portal</p>
           <h2 className="text-3xl font-semibold tracking-tight text-slate-800 sm:text-4xl">Welcome back</h2>

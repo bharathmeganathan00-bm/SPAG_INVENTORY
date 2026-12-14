@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
+import { useAuth } from '../context/AuthContext'
 
 const EMPTY_FORM = {
   name: '',
@@ -10,19 +11,19 @@ const EMPTY_FORM = {
   area: 'ALL',
 }
 
-async function getFunctionErrorMessage(error) {
+async function getFunctionErrorMessage(error, functionName) {
   if (error?.name === 'FunctionsFetchError') {
     const cause = error.context?.message
-    return `Could not reach the team-account Edge Function${cause ? ` (${cause})` : ''}. Check your internet connection and confirm this app uses the same Supabase project where "create-team-user" is deployed. If it is not deployed yet, deploy it with: supabase functions deploy create-team-user`
+    return `Could not reach the team-account Edge Function${cause ? ` (${cause})` : ''}. Check your internet connection and confirm this app uses the same Supabase project where "${functionName}" is deployed. If it is not deployed yet, deploy it with: supabase functions deploy ${functionName}`
   }
 
   if (error?.name === 'FunctionsRelayError') {
-    return 'Supabase could not connect to the team-account Edge Function. Check the function deployment and its Supabase logs.'
+    return `Supabase could not connect to ${functionName}. Check the function deployment and its Supabase logs.`
   }
 
   if (error?.name === 'FunctionsHttpError' && error.context instanceof Response) {
     if (error.context.status === 404) {
-      return 'The team-account Edge Function is not deployed in this Supabase project. Deploy it with: supabase functions deploy create-team-user'
+      return `${functionName} is not deployed in this Supabase project. Deploy it with: supabase functions deploy ${functionName}`
     }
 
     try {
@@ -38,9 +39,11 @@ async function getFunctionErrorMessage(error) {
 }
 
 export default function Users() {
+  const { user: currentUser } = useAuth()
   const [users, setUsers] = useState([])
   const [loading, setLoading] = useState(true)
   const [creating, setCreating] = useState(false)
+  const [deletingId, setDeletingId] = useState('')
   const [showForm, setShowForm] = useState(false)
   const [form, setForm] = useState(EMPTY_FORM)
   const [error, setError] = useState('')
@@ -89,7 +92,7 @@ export default function Users() {
       })
 
       if (createError) {
-        setError(`Unable to create team account: ${await getFunctionErrorMessage(createError)}`)
+        setError(`Unable to create team account: ${await getFunctionErrorMessage(createError, 'create-team-user')}`)
         return
       }
       if (data?.error) {
@@ -102,9 +105,39 @@ export default function Users() {
       setShowForm(false)
       await load()
     } catch (createError) {
-      setError(`Unable to create team account: ${await getFunctionErrorMessage(createError)}`)
+      setError(`Unable to create team account: ${await getFunctionErrorMessage(createError, 'create-team-user')}`)
     } finally {
       setCreating(false)
+    }
+  }
+
+  const deleteUser = async target => {
+    if (target.id === currentUser?.id) return
+    if (!window.confirm(`Permanently delete ${target.name}'s team account? They will lose access. Historical records will be retained.`)) return
+
+    setError('')
+    setSuccess('')
+    setDeletingId(target.id)
+    try {
+      const { data, error: deleteError } = await supabase.functions.invoke('delete-team-user', {
+        body: { targetUserId: target.id },
+      })
+
+      if (deleteError) {
+        setError(`Unable to delete team account: ${await getFunctionErrorMessage(deleteError, 'delete-team-user')}`)
+        return
+      }
+      if (data?.error) {
+        setError(`Unable to delete team account: ${data.error}`)
+        return
+      }
+
+      setSuccess(`${target.name}'s account was deleted.`)
+      await load()
+    } catch (deleteError) {
+      setError(`Unable to delete team account: ${await getFunctionErrorMessage(deleteError, 'delete-team-user')}`)
+    } finally {
+      setDeletingId('')
     }
   }
 
@@ -190,6 +223,7 @@ export default function Users() {
               <th className="th">Role</th>
               <th className="th">Area</th>
               <th className="th">Status</th>
+              <th className="th">Actions</th>
             </tr></thead>
             <tbody>
               {users.map(user => (
@@ -203,6 +237,17 @@ export default function Users() {
                     <span className={`badge ${user.status === 'active' ? 'badge-ok' : 'badge-danger'}`}>
                       {user.status}
                     </span>
+                  </td>
+                  <td className="td">
+                    <button
+                      type="button"
+                      className="btn btn-sm border-red-200 text-red-600 hover:bg-red-50"
+                      onClick={() => deleteUser(user)}
+                      disabled={creating || Boolean(deletingId) || user.id === currentUser?.id}
+                      title={user.id === currentUser?.id ? 'You cannot delete your own account' : 'Delete team account'}
+                    >
+                      {deletingId === user.id ? 'Deleting…' : user.id === currentUser?.id ? 'Current user' : 'Delete'}
+                    </button>
                   </td>
                 </tr>
               ))}

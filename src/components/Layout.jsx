@@ -6,25 +6,25 @@ import { supabase } from '../lib/supabase'
 
 const NAV = [
   { to:'/',            label:'Overview',    icon:'▦', roles:['admin','manager','technician'] },
-  { to:'/attendance',  label:'Attendance', icon:'◷', roles:['admin','manager','technician'] },
-  { to:'/leave-permission', label:'Leave & permission', icon:'▤', roles:['admin','manager','technician'] },
   { to:'/inventory',   label:'Inventory',    icon:'◈', roles:['admin','manager'] },
+  { to:'/customers',   label:'Customers',    icon:'👥', roles:['admin','manager','technician'] },
   { to:'/enquiry',     label:'Enquiries',    icon:'⌕', roles:['admin','manager'] },
+  { to:'/next-service',label:'Next Service', icon:'◷', roles:['admin','manager','technician'] },
   { to:'/jobs',        label:'Service jobs', icon:'⌁', roles:['admin','manager','technician'] },
   { to:'/tracker',     label:'Tech Tracker', icon:'◉', roles:['admin','manager','technician'] },
+  { to:'/emi',         label:'EMI',          icon:'💳', roles:['admin','manager'] },
   { to:'/analytics',   label:'Analytics',    icon:'◉', roles:['manager'] },
-  { to:'/customers',   label:'Customers',    icon:'👥', roles:['admin','manager','technician'] },
-  { to:'/next-service',label:'Next Service', icon:'◷', roles:['admin','manager','technician'] },
+  { to:'/attendance',  label:'Attendance', icon:'◷', roles:['admin','manager','technician'] },
+  { to:'/leave-permission', label:'Leave & permission', icon:'▤', roles:['admin','manager','technician'] },
+  { to:'/attendance-tracker',label:'Attendance reports',icon:'📈', roles:['admin','manager'] },
+  { to:'/jobhistory',  label:'Job History',  icon:'📋', roles:['admin','manager'] },
+  { to:'/jobreports',  label:'Job Reports',  icon:'📊', roles:['admin','manager'] },
+  { to:'/updates',     label:'Updates',      icon:'◑', roles:['admin','manager'] },
+  { to:'/users',       label:'Team accounts',icon:'👤', roles:['admin','manager'] },
   { to:'/settings',    label:'Settings',     icon:'⚙', roles:['admin'] },
   { to:'/tenant-control', label:'Client management', icon:'▣', platformOnly:true },
   { to:'/tenant-activity', label:'Tenant activity', icon:'◉', platformOnly:true },
   { to:'/owner-settings', label:'Platform settings', icon:'⚙', platformOnly:true },
-  { to:'/emi',         label:'EMI',          icon:'💳', roles:['admin','manager'] },
-  { to:'/updates',     label:'Updates',      icon:'◑', roles:['admin','manager'] },
-  { to:'/users',       label:'Users',        icon:'👤', roles:['admin','manager'] },
-  { to:'/jobhistory',  label:'Job History',  icon:'📋', roles:['admin','manager'] },
-  { to:'/jobreports',  label:'Job Reports',  icon:'📊', roles:['admin','manager'] },
-  { to:'/attendance-tracker',label:'📊 Attendance',icon:'📈', roles:['admin','manager'] },
 ]
 
 // Pages where the B2C/B2B mode is irrelevant — hide the top-right business badge there.
@@ -35,7 +35,7 @@ const HIDE_BUSINESS_BADGE = new Set([
 const PAGE_LABELS = Object.fromEntries(NAV.map(item => [item.to, item.label]))
 
 const displayTenantName = name =>
-  name?.trim().toUpperCase() === 'H2O AQUA' ? 'ATS' : name || 'ATS'
+  name?.trim() ? name : 'SPAGGLOBAL INVENTORY'
 
 export default function Layout() {
   const { user, logout } = useAuth()
@@ -44,13 +44,15 @@ export default function Layout() {
   const { pathname } = useLocation()
   const [anaShared, setAnaShared] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
-  const [tenantBrand, setTenantBrand] = useState({ name: 'ATS', logo_url: null })
+  const [tenantBrand, setTenantBrand] = useState({ name: 'SPAGGLOBAL INVENTORY', logo_url: '/spag-global-logo.png' })
   const [platformBrand, setPlatformBrand] = useState({
-    company_name: 'Agzus Technology Solutions',
-    logo_url: null,
+    company_name: 'SPAGGLOBAL INVENTORY',
+    logo_url: '/spag-global-logo.png',
   })
   const portalBrandName = user.platformOwner ? platformBrand.company_name : displayTenantName(tenantBrand.name)
-  const portalLogoUrl = user.platformOwner ? platformBrand.logo_url : tenantBrand.logo_url
+  const portalLogoUrl = user.platformOwner
+    ? platformBrand.logo_url || '/spag-global-logo.png'
+    : tenantBrand.logo_url || '/spag-global-logo.png'
 
   useEffect(() => {
     const previousTitle = document.title

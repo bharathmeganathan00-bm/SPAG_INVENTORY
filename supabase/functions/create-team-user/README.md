@@ -7,13 +7,8 @@ Managers can create admin, manager, and technician accounts.
 
 ## Database prerequisites
 
-In the same Supabase project as the app, run these migrations in SQL Editor:
-
-1. `supabase/migrations/h2o_email_phone_login_compat.sql`
-2. `supabase/migrations/allow_duplicate_app_user_phones.sql`
-
-The second migration preserves existing profiles and removes the unique
-constraint that prevents reusing a phone already present on a legacy profile.
+In the same Supabase project as the app, run
+`supabase/SPAG_GLOBAL_COMPLETE_SETUP.sql` once in the SQL Editor.
 
 ## Deploy
 
@@ -23,6 +18,7 @@ Use the Supabase CLI from the repository root:
 supabase login
 supabase link --project-ref YOUR_PROJECT_REF
 supabase functions deploy create-team-user
+supabase functions deploy delete-team-user
 ```
 
 The Edge Function uses Supabase's `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and
