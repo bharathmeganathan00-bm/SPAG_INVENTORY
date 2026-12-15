@@ -5,6 +5,9 @@ import Layout from './components/Layout'
 import Login      from './pages/Login'
 import Dashboard  from './pages/Dashboard'
 import Inventory  from './pages/Inventory'
+import Sales      from './pages/Sales'
+import Vendors    from './pages/Vendors'
+import VendorPayments from './pages/VendorPayments'
 import Jobs       from './pages/Jobs'
 import TechTracker from './pages/TechTracker'
 import Analytics  from './pages/Analytics'
@@ -60,6 +63,10 @@ function AppRoutes() {
       
       <Route path="/" element={<Protected><Layout /></Protected>}>
         <Route index element={user?.platformOwner ? <Navigate to="/tenant-activity" replace /> : <Dashboard />} />
+        <Route path="sales"      element={<Protected roles={['admin','manager']}><Sales /></Protected>} />
+        <Route path="vendors"    element={<Protected roles={['admin','manager']}><Vendors /></Protected>} />
+        <Route path="vendors/:vendorId" element={<Protected roles={['admin','manager']}><VendorPayments /></Protected>} />
+        <Route path="vendor-payments" element={<Protected roles={['admin','manager']}><VendorPayments /></Protected>} />
         <Route path="inventory"  element={<Protected roles={['admin','manager']}><Inventory /></Protected>} />
         <Route path="jobs"       element={<Jobs />} />
         <Route path="tracker"    element={<Protected roles={['admin','manager','technician']}><TechTracker /></Protected>} />

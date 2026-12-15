@@ -6,7 +6,9 @@ import { supabase } from '../lib/supabase'
 
 const NAV = [
   { to:'/',            label:'Overview',    icon:'▦', roles:['admin','manager','technician'] },
-  { to:'/inventory',   label:'Inventory',    icon:'◈', roles:['admin','manager'] },
+  { to:'/sales',       label:'Sales',        icon:'◈', roles:['admin','manager'] },
+  { to:'/vendors',     label:'Vendors',      icon:'▤', roles:['admin','manager'] },
+  { to:'/inventory',   label:'Service Stock',icon:'◧', roles:['admin','manager'] },
   { to:'/customers',   label:'Customers',    icon:'👥', roles:['admin','manager','technician'] },
   { to:'/enquiry',     label:'Enquiries',    icon:'⌕', roles:['admin','manager'] },
   { to:'/next-service',label:'Next Service', icon:'◷', roles:['admin','manager','technician'] },

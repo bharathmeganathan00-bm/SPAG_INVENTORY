@@ -256,7 +256,7 @@ export default function Inventory() {
     <div>
       {/* Inventory Location + B2C / B2B switcher */}
       <div className="flex flex-col sm:flex-row sm:items-center gap-3 mb-4">
-        <h1 className="page-title mb-0">Inventory</h1>
+        <h1 className="page-title mb-0">Service Stock</h1>
         <div className="flex flex-wrap gap-2">
           <div className="flex rounded-lg overflow-hidden border border-gray-200 text-xs sm:text-xs flex-1 sm:flex-none">
             <button onClick={()=>setInventoryLocation('head_office')}

@@ -1,4 +1,5 @@
 import { useEffect, useState, useRef } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
 import { useBusiness } from '../context/BusinessContext'
@@ -15,6 +16,17 @@ const STATUS_LABELS = { pending:'Pending', completed:'Completed', rejected:'Reje
 
 const SOURCE_COLORS = { online:'badge-blue', offline:'badge-gray' }
 const SOURCE_LABELS = { online:'Online', offline:'Offline' }
+
+async function fetchAllRows(query) {
+  const pageSize = 1000
+  const rows = []
+  for (let from = 0; ; from += pageSize) {
+    const { data, error } = await query.range(from, from + pageSize - 1)
+    if (error) throw error
+    rows.push(...(data || []))
+    if (!data || data.length < pageSize) return rows
+  }
+}
 
 const getDateInIndia = value => {
   const parts = new Intl.DateTimeFormat('en-US', {
@@ -40,10 +52,15 @@ const getServiceDueStatus = dueDate => {
 
 export default function Customers() {
   const { user } = useAuth()
-  const { inventoryLocation, setInventoryLocation } = useBusiness()
-  const [activeTab, setActiveTab] = useState('b2c')
+  const [searchParams, setSearchParams] = useSearchParams()
+  const openedCustomerId = useRef(null)
+  const { business, inventoryLocation, setInventoryLocation } = useBusiness()
+  const [activeTab, setActiveTab] = useState(business)
   const [branchFilter, setBranchFilter] = useState('all') // 'head_office', 'branch_1', or 'all'
   const [customers, setCustomers] = useState([])
+  const [vendorSales, setVendorSales] = useState([])
+  const [vendorSalesError, setVendorSalesError] = useState('')
+  const [customerLoadError, setCustomerLoadError] = useState('')
   const [spareItems, setSpareItems] = useState([])
   const [allLocationsStock, setAllLocationsStock] = useState([])
   const [search, setSearch]       = useState('')
@@ -85,6 +102,7 @@ export default function Customers() {
   }, [activeTab, branchFilter, addModal])
 
   async function load() {
+    setCustomerLoadError('')
     // Fetch ALL stock items from all branches for model lookup (needed for cabinet names)
     // Fetch without business filter to ensure we get all stock items for lookup
     const { data: allModelsData } = await supabase.from('stock').select('*').order('branch').order('category')
@@ -116,9 +134,13 @@ export default function Customers() {
         query = query.eq('branch', branchFilter)
       }
       
-      const { data: customersData } = await query
+      const { data: customersData, error: customerError } = await query
         .order('name')
         .range(from, from + pageSize - 1)
+      if (customerError) {
+        setCustomerLoadError(`Customer records could not be loaded: ${customerError.message}`)
+        break
+      }
       if (!customersData || customersData.length === 0) break
       allCustomers = allCustomers.concat(customersData)
       from += pageSize
@@ -184,10 +206,95 @@ export default function Customers() {
         c.cabinet_names = cabinetNames
       })
     }
+
+    setVendorSalesError('')
+    if (canEdit) {
+      try {
+        const saleRows = await fetchAllRows(
+          supabase.from('sales')
+            .select('id,customer_id,customer_name,customer_mobile,business_type,total_amount,status,created_at')
+            .eq('business_type', activeTab)
+            .order('created_at', { ascending: false })
+        )
+        const itemsBySale = new Map()
+        const saleIds = saleRows.map(sale => sale.id)
+        for (let index = 0; index < saleIds.length; index += 200) {
+          const batch = saleIds.slice(index, index + 200)
+          const saleItems = await fetchAllRows(
+            supabase.from('sale_items')
+              .select('id,sale_id,product_name,vendor_name,quantity,selling_price,total_amount')
+              .in('sale_id', batch)
+          )
+          saleItems.forEach(item => {
+            const items = itemsBySale.get(item.sale_id) || []
+            items.push(item)
+            itemsBySale.set(item.sale_id, items)
+          })
+        }
+        const customerById = new Map(customers.map(customer => [customer.id, customer]))
+        const customerByMobile = new Map(customers.map(customer => [customer.mobile, customer]))
+        const salesWithItems = saleRows.map(sale => ({
+          ...sale,
+          items: itemsBySale.get(sale.id) || [],
+        }))
+        salesWithItems.forEach(sale => {
+          let customer = (sale.customer_id && customerById.get(sale.customer_id))
+            || customerByMobile.get(sale.customer_mobile)
+          if (!customer && branchFilter !== 'head_office') {
+            customer = {
+              id: sale.customer_id || `sales-customer-${sale.business_type}-${sale.customer_mobile}`,
+              name: sale.customer_name,
+              mobile: sale.customer_mobile,
+              customer_id: '',
+              address: '',
+              area: '',
+              business_type: sale.business_type,
+              source: 'offline',
+              type: 'sale',
+              branch: 'branch_1',
+              since: sale.created_at?.slice(0, 10) || null,
+              created_at: sale.created_at,
+              status: 'pending',
+              service_calls: [],
+              purifiers: [],
+              vendor_sales: [],
+              is_sales_only: true,
+            }
+            customers.push(customer)
+            customerById.set(customer.id, customer)
+            customerByMobile.set(customer.mobile, customer)
+          }
+          if (customer) {
+            customer.vendor_sales = customer.vendor_sales || []
+            customer.vendor_sales.push(sale)
+          }
+        })
+        setVendorSales(salesWithItems)
+      } catch (salesError) {
+        setVendorSales([])
+        setVendorSalesError(`Sales details could not be loaded: ${salesError.message}`)
+        customers.forEach(customer => { customer.vendor_sales = [] })
+        setCustomers(customers)
+        return
+      }
+    } else {
+      setVendorSales([])
+      customers.forEach(customer => { customer.vendor_sales = [] })
+    }
     setCustomers(customers)
   }
 
   async function openProfile(cid) {
+    const listedCustomer = customers.find(customer => customer.id === cid)
+    if (listedCustomer?.is_sales_only) {
+      setProfile({
+        cust: listedCustomer,
+        svcs: [],
+        purifs: [],
+        payments: [],
+      })
+      return
+    }
     const [cr, sr, pr, modelsResp, payResp] = await Promise.all([
       supabase.from('customers').select('*').eq('id',cid).single(),
       supabase.from('service_calls').select('*, app_users(name)').eq('customer_id',cid).order('call_datetime',{ascending:false}),
@@ -226,7 +333,35 @@ export default function Customers() {
       })
       .filter(Boolean)
       .filter(p => (cust?.mobile && p.mobile === cust.mobile) || (cust?.name && p.name === cust.name))
-    setProfile({ cust, svcs: sr.data||[], purifs, payments })
+    const customerSales = vendorSales.filter(sale =>
+      sale.customer_id === cid || (cust?.mobile && sale.customer_mobile === cust.mobile)
+    )
+    setProfile({ cust: { ...cust, vendor_sales: customerSales }, svcs: sr.data||[], purifs, payments })
+  }
+
+  useEffect(() => {
+    const customerId = searchParams.get('customerId')
+    const requestedBusinessType = searchParams.get('businessType')
+    if (!customerId) return
+    if (filterStatus !== 'all') setFilter('all')
+    if (filterSource !== 'all') setFilterSource('all')
+    if (filterType !== 'all') setFilterType('all')
+    if (search) setSearch('')
+    const hasValidBusinessType = requestedBusinessType === 'b2c' || requestedBusinessType === 'b2b'
+    if ((hasValidBusinessType && requestedBusinessType !== activeTab) || branchFilter !== 'all') {
+      if (hasValidBusinessType && requestedBusinessType !== activeTab) setActiveTab(requestedBusinessType)
+      if (branchFilter !== 'all') setBranchFilter('all')
+      return
+    }
+    if (openedCustomerId.current === customerId || !customers.some(customer => customer.id === customerId)) return
+    openedCustomerId.current = customerId
+    void openProfile(customerId)
+  }, [searchParams, activeTab, branchFilter, customers, filterStatus, filterSource, filterType, search])
+
+  function closeCustomerProfile() {
+    setProfile(null)
+    openedCustomerId.current = null
+    setSearchParams({}, { replace: true })
   }
 
   async function addCustomer() {
@@ -1033,6 +1168,9 @@ export default function Customers() {
         </div>
       </div>
 
+      {customerLoadError && <div role="alert" className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">{customerLoadError} Sales-linked customers are shown from their sale records where possible.</div>}
+      {vendorSalesError && <div role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{vendorSalesError}</div>}
+
       {/* Status + Source filter + counts */}
       <div className="flex gap-2 mb-4 flex-wrap">
         {[
@@ -1070,6 +1208,7 @@ export default function Customers() {
           { key:'all', label:'All' },
           { key:'installation', label:'Installation', cls:'text-purple-700 border-purple-200 bg-purple-50' },
           { key:'service', label:'Service', cls:'text-green-700 border-green-200 bg-green-50' },
+          ...(canEdit ? [{ key:'sale', label:'Product sale', cls:'text-blue-700 border-blue-200 bg-blue-50' }] : []),
         ].map(tab=>(
           <button key={tab.key} onClick={()=>setFilterType(tab.key)}
             className={`text-xs px-3 py-1.5 rounded-lg border transition-colors
@@ -1152,7 +1291,7 @@ export default function Customers() {
       >
         <table className="w-full text-xs min-w-max">
           <thead><tr>
-            <th className="th">Customer ID</th><th className="th">Name</th><th className="th">Since</th><th className="th">Mobile</th><th className="th">Area</th><th className="th">Address</th><th className="th">Type</th><th className="th">Purchased Products</th><th className="th">Source</th>
+            <th className="th">Customer ID</th><th className="th">Name</th><th className="th">Since</th><th className="th">Mobile</th><th className="th">Area</th><th className="th">Address</th><th className="th">Type</th><th className="th">Purchased Products</th><th className="th">Product Sales</th><th className="th">Source</th>
             <th className="th">Last service</th><th className="th">Next service</th>
             <th className="th">Pending ₹</th><th className="th">Payment</th><th className="th">Status</th><th className="th"></th>
           </tr></thead>
@@ -1170,11 +1309,11 @@ export default function Customers() {
                   <td className="td">
                     <div className="font-medium">{c.name}</div>
                   </td>
-                  <td className="td text-gray-500">{c.since}</td>
+                  <td className="td text-gray-500">{c.since || (c.type === 'sale' ? c.created_at?.slice(0, 10) : '') || '—'}</td>
                   <td className="td">{c.mobile}</td>
                   <td className="td">{c.area}</td>
                   <td className="td">{c.address}</td>
-                  <td className="td"><span className={`badge ${c.type==='installation'?'bg-purple-100 text-purple-700 border border-purple-200':'bg-green-100 text-green-700 border border-green-200'}`}>{c.type==='installation'?'📦 Installation':'🔧 Service'}</span></td>
+                  <td className="td"><span className={`badge ${c.type==='installation'?'bg-purple-100 text-purple-700 border border-purple-200':c.type==='sale'?'bg-blue-100 text-blue-700 border border-blue-200':'bg-green-100 text-green-700 border border-green-200'}`}>{c.type==='installation'?'📦 Installation':c.type==='sale'?'🛒 Product sale':'🔧 Service'}</span></td>
 
                   <td className="td text-xs">
                     {(c.service_calls||[]).length > 0 ? (
@@ -1202,6 +1341,12 @@ export default function Customers() {
                       <span className="text-gray-400">—</span>
                     )}
                   </td>
+                  <td className="td text-xs">
+                    {(c.vendor_sales || []).length ? <>
+                      <div className="font-semibold text-blue-700">{(c.vendor_sales || []).filter(sale => sale.status === 'completed').length} sales · {fmtM((c.vendor_sales || []).filter(sale => sale.status === 'completed').reduce((sum, sale) => sum + Number(sale.total_amount || 0), 0))}</div>
+                      <button className="text-blue-500 hover:underline" onClick={() => openProfile(c.id)}>View sales</button>
+                    </> : <span className="text-gray-400">—</span>}
+                  </td>
                   <td className="td"><span className={`badge ${SOURCE_COLORS[c.source]||'badge-gray'}`}>{SOURCE_LABELS[c.source]||'Unknown'}</span></td>
                   <td className="td text-gray-400" style={{fontSize:'11px'}}>{lastSvc}</td>
                   <td className="td">
@@ -1220,7 +1365,9 @@ export default function Customers() {
                   <td className="td">
                     {(() => {
                       const total = (c.service_calls||[]).reduce((a,b)=>a+Number(b.total_amount||0),0)
-                      if (total <= 0) return <span className="text-gray-300">—</span>
+                      if (total <= 0) return (c.vendor_sales || []).length
+                        ? <span className="text-gray-400">Product sales shown separately</span>
+                        : <span className="text-gray-300">—</span>
                       return pend>0
                         ? <span className="badge bg-amber-100 text-amber-700 border border-amber-200">EMI</span>
                         : <span className="badge bg-green-100 text-green-700 border border-green-200">Fully Paid</span>
@@ -1235,10 +1382,10 @@ export default function Customers() {
                   <td className="td">
                     <div className="flex gap-1 flex-wrap">
                       <button className="text-blue-500 hover:underline text-xs" onClick={()=>openProfile(c.id)}>History</button>
-                      <button className="text-xs text-indigo-600 hover:underline disabled:opacity-50" disabled={billBusy===c.id} onClick={()=>downloadBill(c)}>
+                      {!c.is_sales_only && <button className="text-xs text-indigo-600 hover:underline disabled:opacity-50" disabled={billBusy===c.id} onClick={()=>downloadBill(c)}>
                         {billBusy===c.id ? '…' : '🧾 Bill'}
-                      </button>
-                      {canEdit && (
+                      </button>}
+                      {canEdit && !c.is_sales_only && (
                         <>
                           <button className="text-xs text-gray-400 hover:text-gray-700 hover:underline"
                             onClick={()=>setStatusModal({id:c.id,status:c.status,note:'',name:c.name})}>
@@ -1293,17 +1440,22 @@ export default function Customers() {
                   </div>
                   <div className="text-xs">
                     <span className="text-gray-600">Since:</span>
-                    <p className="font-medium text-gray-800">{c.since}</p>
+                    <p className="font-medium text-gray-800">{c.since || (c.type === 'sale' ? c.created_at?.slice(0, 10) : '') || '—'}</p>
                   </div>
                   <div className="text-xs">
                     <span className="text-gray-600">Type:</span>
-                    <p className={`font-medium ${c.type==='installation'?'text-purple-700':'text-green-700'}`}>{c.type==='installation'?'📦 Installation':'🔧 Service'}</p>
+                    <p className={`font-medium ${c.type==='installation'?'text-purple-700':c.type==='sale'?'text-blue-700':'text-green-700'}`}>{c.type==='installation'?'📦 Installation':c.type==='sale'?'🛒 Product sale':'🔧 Service'}</p>
                   </div>
                   <div className="text-xs">
                     <span className="text-gray-600">Source:</span>
                     <p className="font-medium text-gray-800">{SOURCE_LABELS[c.source]||'Unknown'}</p>
                   </div>
                 </div>
+
+                {(c.vendor_sales || []).length > 0 && <div className="mb-3 pb-3 border-b border-gray-200 text-xs">
+                  <p className="font-semibold text-gray-700">Product sales</p>
+                  <p className="mt-1 text-blue-700">{(c.vendor_sales || []).filter(sale => sale.status === 'completed').length} completed · {fmtM((c.vendor_sales || []).filter(sale => sale.status === 'completed').reduce((sum, sale) => sum + Number(sale.total_amount || 0), 0))}</p>
+                </div>}
 
                 {/* Service and payment info */}
                 <div className="mb-3 pb-3 border-b border-gray-200">
@@ -1338,10 +1490,10 @@ export default function Customers() {
                 {/* Action buttons */}
                 <div className="flex gap-2 flex-wrap pt-3 border-t border-gray-200">
                   <button className="text-xs bg-blue-50 text-blue-700 border border-blue-200 rounded px-3 py-1.5 hover:bg-blue-100 font-medium" onClick={()=>openProfile(c.id)}>History</button>
-                  <button className="text-xs bg-indigo-50 text-indigo-700 border border-indigo-200 rounded px-3 py-1.5 hover:bg-indigo-100 font-medium disabled:opacity-50" disabled={billBusy===c.id} onClick={()=>downloadBill(c)}>
+                  {!c.is_sales_only && <button className="text-xs bg-indigo-50 text-indigo-700 border border-indigo-200 rounded px-3 py-1.5 hover:bg-indigo-100 font-medium disabled:opacity-50" disabled={billBusy===c.id} onClick={()=>downloadBill(c)}>
                     {billBusy===c.id ? 'Generating…' : '🧾 Download Bill'}
-                  </button>
-                  {canEdit && (
+                  </button>}
+                  {canEdit && !c.is_sales_only && (
                     <>
                       <button className="text-xs bg-gray-50 text-gray-700 border border-gray-200 rounded px-3 py-1.5 hover:bg-gray-100" onClick={()=>setStatusModal({id:c.id,status:c.status,note:'',name:c.name})}>Status</button>
                       <button className="text-xs bg-green-50 text-green-700 border border-green-200 rounded px-3 py-1.5 hover:bg-green-100 font-medium" onClick={()=>setEditModal({...c})}>Edit</button>
@@ -1803,7 +1955,7 @@ export default function Customers() {
 
       {/* Full profile modal */}
       {profile&&(
-        <Modal title={`${profile.cust?.name} — Full Profile`} onClose={()=>setProfile(null)} size="lg">
+        <Modal title={`${profile.cust?.name} — Full Profile`} onClose={closeCustomerProfile} size="lg">
           <div className="grid grid-cols-3 gap-3 mb-4">
             {[
               {label:'Total spent',value:fmtM(profile.svcs.reduce((a,b)=>a+Number(b.total_amount||0),0)),color:'text-blue-600',bg:'bg-blue-50'},
@@ -1823,12 +1975,38 @@ export default function Customers() {
               <span className={`badge ${STATUS_COLORS[profile.cust?.status]||'badge-gray'}`}>{STATUS_LABELS[profile.cust?.status]}</span>
               {profile.cust?.status_changed_at && <div className="text-gray-400 mt-0.5" style={{fontSize:'10px'}}>{fmt12(profile.cust.status_changed_at)}</div>}
             </div>
-            {canEdit&&(
+            {canEdit && !profile.cust?.is_sales_only&&(
               <button className="btn btn-sm" onClick={()=>setStatusModal({id:profile.cust.id,status:profile.cust.status,note:'',name:profile.cust.name})}>
                 Change status
               </button>
             )}
           </div>
+
+          {(profile.cust?.vendor_sales || []).length > 0 && <section className="mb-5 rounded-lg border border-blue-100 bg-blue-50/40 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <h3 className="section-title mb-0">Vendor product sales</h3>
+              <div className="text-sm font-semibold text-blue-700">
+                {(profile.cust.vendor_sales || []).filter(sale => sale.status === 'completed').length} completed · {fmtM((profile.cust.vendor_sales || []).filter(sale => sale.status === 'completed').reduce((sum, sale) => sum + Number(sale.total_amount || 0), 0))}
+              </div>
+            </div>
+            <div className="overflow-x-auto rounded-lg bg-white">
+              <table className="w-full text-xs min-w-[850px]">
+                <thead><tr className="bg-gray-50 text-left"><th className="th">Sale ID</th><th className="th">Date</th><th className="th">Product</th><th className="th">Vendor</th><th className="th">Quantity</th><th className="th">Selling price</th><th className="th">Total</th><th className="th">Status</th></tr></thead>
+                <tbody>{(profile.cust.vendor_sales || []).flatMap(sale => (sale.items || []).map(item => (
+                  <tr key={item.id} className="border-t border-gray-100">
+                    <td className="td font-mono">{sale.id.slice(0, 8).toUpperCase()}</td>
+                    <td className="td whitespace-nowrap">{fmt12(sale.created_at)}</td>
+                    <td className="td">{item.product_name}</td>
+                    <td className="td">{item.vendor_name}</td>
+                    <td className="td">{item.quantity}</td>
+                    <td className="td">{fmtM(item.selling_price)}</td>
+                    <td className="td font-medium">{fmtM(item.total_amount)}</td>
+                    <td className="td"><span className={`badge ${sale.status === 'completed' ? 'badge-ok' : 'badge-gray'}`}>{sale.status}</span></td>
+                  </tr>
+                )))}</tbody>
+              </table>
+            </div>
+          </section>}
 
           {/* Purifiers & "Components Used" sections removed — payments shown in Payment History above */}
 
@@ -1984,7 +2162,7 @@ export default function Customers() {
               )
             })}
           </div>
-          <ModalFooter><button className="btn" onClick={()=>setProfile(null)}>Close</button></ModalFooter>
+          <ModalFooter><button className="btn" onClick={closeCustomerProfile}>Close</button></ModalFooter>
         </Modal>
       )}
 
