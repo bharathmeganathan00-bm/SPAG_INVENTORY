@@ -11,6 +11,7 @@ const emptyVendor = { name: '', contact_number: '', address: '', notes: '' }
 const emptyProduct = {
   vendor_id: '', name: '', category: '', purchase_price: '',
   min_selling_price: '', max_selling_price: '', initial_stock: 0, image_url: '', description: '',
+  service_required: false,
 }
 const todayDate = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10)
 const newStockForm = (quantity = 1, purchasePrice = '', note = '') => ({
@@ -197,6 +198,7 @@ export default function Vendors() {
       initial_stock: 0,
       image_url: product.image_url || '',
       description: product.description || '',
+      service_required: product.service_required === true,
       is_active: product.is_active,
     } : { ...emptyProduct, vendor_id: vendors.find(vendor => vendor.status !== 'archived')?.id || '' })
   }
@@ -227,6 +229,7 @@ export default function Vendors() {
         vendor_id: productForm.vendor_id,
         image_url: productForm.image_url || null,
         description: productForm.description.trim(),
+        service_required: productForm.service_required === true,
         is_active: productForm.is_active !== false,
         updated_at: new Date().toISOString(),
       }).eq('id', productModal.id)
@@ -254,9 +257,17 @@ export default function Vendors() {
         p_note: '',
       })
       if (saveError) return setToast({ message: `Could not add product: ${saveError.message}`, type: 'error' })
+      const { error: serviceFlagError } = await supabase
+        .from('vendor_products')
+        .update({ service_required: productForm.service_required === true })
+        .eq('id', productId)
       setProductModal(null)
-      setToast({ message: 'Product added and available in Sales.' })
       await load()
+      if (serviceFlagError) {
+        setToast({ message: `Product was added, but its purifier service setting could not be saved: ${serviceFlagError.message}`, type: 'error' })
+      } else {
+        setToast({ message: 'Product added and available in Sales.' })
+      }
       if (initialStock > 0) {
         const { data: createdProduct, error: productError } = await supabase
           .from('vendor_products').select('*').eq('id', productId).single()
@@ -536,6 +547,7 @@ export default function Vendors() {
             <div><label className="label">Minimum Allowed SP</label><input required type="number" min="0" step="0.01" className="input" value={productForm.min_selling_price} onChange={event => setProductForm({ ...productForm, min_selling_price: event.target.value })} /></div>
             <div><label className="label">Maximum Allowed SP</label><input required type="number" min="0" step="0.01" className="input" value={productForm.max_selling_price} onChange={event => setProductForm({ ...productForm, max_selling_price: event.target.value })} /></div>
             {!productModal.id && <div><label className="label">Initial Stock Quantity</label><input type="number" min="0" step="1" className="input" value={productForm.initial_stock} onChange={event => setProductForm({ ...productForm, initial_stock: event.target.value })} /></div>}
+            <label className="sm:col-span-2 flex items-center gap-2 text-sm"><input type="checkbox" checked={productForm.service_required === true} onChange={event => setProductForm({ ...productForm, service_required: event.target.checked })} /> Schedule purifier service reminders (first due 60 days after sale)</label>
             <div className="sm:col-span-2"><label className="label">Product Image (optional)</label><input type="file" accept="image/*" className="input" onChange={event => void updateImage(event)} />{productForm.image_url && <div className="mt-2 flex items-center gap-3"><img src={productForm.image_url} alt="Product preview" className="w-16 h-16 rounded object-cover" /><button type="button" className="text-xs text-red-600" onClick={() => setProductForm({ ...productForm, image_url: '' })}>Remove image</button></div>}</div>
             <div className="sm:col-span-2"><label className="label">Description / Notes</label><textarea className="input min-h-20" value={productForm.description} onChange={event => setProductForm({ ...productForm, description: event.target.value })} /></div>
             {productModal.id && <label className="sm:col-span-2 flex items-center gap-2 text-sm"><input type="checkbox" checked={productForm.is_active !== false} onChange={event => setProductForm({ ...productForm, is_active: event.target.checked })} /> Available for sale</label>}

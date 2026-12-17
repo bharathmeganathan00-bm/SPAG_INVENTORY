@@ -1,20 +1,117 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
 import { fmtM, fmt12, fmtD } from '../lib/utils'
 import Modal, { ModalFooter } from '../components/Modal'
 import { format, startOfMonth, endOfMonth, getDaysInMonth, getDay, subMonths, addMonths } from 'date-fns'
-import { buildInvoiceHTML, ensureInvoiceNo, inrMoney, computeEmiDues, fetchInvoicePayments, buildPaymentBreakdown, resolveCabinetName } from '../lib/invoice'
+import { buildInvoiceHTML, ensureInvoiceNo, computeEmiDues, fetchInvoicePayments, buildPaymentBreakdown, resolveCabinetName } from '../lib/invoice'
+
+const todayDate = () => new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Kolkata',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+}).format(new Date())
+
+const createPaymentRequestKey = () => globalThis.crypto?.randomUUID?.()
+  || 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, character => {
+    const random = Math.random() * 16 | 0
+    return (character === 'x' ? random : (random & 0x3 | 0x8)).toString(16)
+  })
+
+async function fetchAllRows(query) {
+  const rows = []
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await query.range(from, from + 999)
+    if (error) throw error
+    rows.push(...(data || []))
+    if (!data || data.length < 1000) return rows
+  }
+}
+
+async function loadProductEmiSales() {
+  const sales = await fetchAllRows(
+    supabase.from('sales')
+      .select('*')
+      .eq('payment_plan', 'emi')
+      .eq('status', 'completed')
+      .order('created_at', { ascending: false })
+  )
+  const saleIds = sales.map(sale => sale.id)
+  if (saleIds.length === 0) return []
+
+  const items = []
+  const schedules = []
+  const transactions = []
+  for (let offset = 0; offset < saleIds.length; offset += 200) {
+    const saleIdBatch = saleIds.slice(offset, offset + 200)
+    const [saleItems, saleSchedules, saleTransactions] = await Promise.all([
+      fetchAllRows(supabase.from('sale_items').select('*').in('sale_id', saleIdBatch)),
+      fetchAllRows(supabase.from('customer_sale_payment_schedules').select('*').in('sale_id', saleIdBatch).order('due_date')),
+      fetchAllRows(supabase.from('customer_sale_payment_transactions').select('*').in('sale_id', saleIdBatch).order('payment_date', { ascending: false })),
+    ])
+    items.push(...saleItems)
+    schedules.push(...saleSchedules)
+    transactions.push(...saleTransactions)
+  }
+  const groupBySale = rows => rows.reduce((grouped, row) => {
+    const list = grouped.get(row.sale_id) || []
+    list.push(row)
+    grouped.set(row.sale_id, list)
+    return grouped
+  }, new Map())
+  const itemsBySale = groupBySale(items)
+  const schedulesBySale = groupBySale(schedules)
+  const transactionsBySale = groupBySale(transactions)
+
+  return sales.map(sale => {
+    const paymentTransactions = transactionsBySale.get(sale.id) || []
+    const paymentSchedules = schedulesBySale.get(sale.id) || []
+    const paidAmount = paymentTransactions.reduce(
+      (sum, transaction) => sum + (transaction.transaction_type === 'refund' ? -1 : 1) * Number(transaction.amount),
+      0
+    )
+    const nextDue = paymentSchedules
+      .filter(schedule => Number(schedule.installment_number) > 0
+        && schedule.payment_status !== 'cancelled'
+        && Number(schedule.paid_amount) < Number(schedule.amount))
+      .sort((a, b) => a.due_date.localeCompare(b.due_date))[0] || null
+    return {
+      ...sale,
+      items: itemsBySale.get(sale.id) || [],
+      payment_schedules: paymentSchedules,
+      payment_transactions: paymentTransactions,
+      paid_amount: Math.max(0, Math.round(paidAmount * 100) / 100),
+      balance_amount: Math.max(0, Math.round((Number(sale.total_amount) - paidAmount) * 100) / 100),
+      next_due: nextDue,
+    }
+  })
+}
 
 export default function EMI() {
   const { user } = useAuth()
   const [customers, setCustomers] = useState([])
+  const [productEmiSales, setProductEmiSales] = useState([])
   const [loading, setLoading] = useState(true)
+  const [productEmiError, setProductEmiError] = useState('')
   const [search, setSearch] = useState('')
+  const [productEmiSearch, setProductEmiSearch] = useState('')
   const [sortBy, setSortBy] = useState('oldest')
   const [collectedModal, setCollectedModal] = useState(null)
   const [notesModal, setNotesModal] = useState(null)
-  const [activeTab, setActiveTab] = useState('pending') // 'pending' or 'history'
+  const [activeTab, setActiveTab] = useState('pending')
+  const [productEmiDetails, setProductEmiDetails] = useState(null)
+  const [productPaymentModal, setProductPaymentModal] = useState(null)
+  const [productPaymentSchedule, setProductPaymentSchedule] = useState(null)
+  const [productPaymentForm, setProductPaymentForm] = useState({
+    amount: '',
+    payment_method: 'cash',
+    payment_date: todayDate(),
+    reference: '',
+    notes: '',
+  })
+  const [savingProductPayment, setSavingProductPayment] = useState(false)
+  const productPaymentSubmitting = useRef(false)
   const [historyData, setHistoryData] = useState([])
   const [historySearch, setHistorySearch] = useState('')
   const [monthDate, setMonthDate] = useState(new Date())
@@ -207,6 +304,15 @@ export default function EMI() {
       }
     }).filter(x => x.customer_name && x.customer_name !== 'Unknown'))
 
+    try {
+      const emiSales = await loadProductEmiSales()
+      setProductEmiSales(emiSales)
+      setProductEmiError('')
+    } catch (error) {
+      console.error('Unable to load product-sale EMI details:', error.message)
+      setProductEmiSales([])
+      setProductEmiError(error.message)
+    }
     setLoading(false)
   }
 
@@ -427,6 +533,62 @@ export default function EMI() {
     }
   }
 
+  async function recordProductSalePayment(event) {
+    event.preventDefault()
+    if (!productPaymentModal || !productPaymentSchedule || productPaymentSubmitting.current) return
+    const amount = Number(productPaymentForm.amount)
+    const scheduleBalance = Number(productPaymentSchedule.amount) - Number(productPaymentSchedule.paid_amount)
+    if (!Number.isFinite(amount) || amount <= 0 || amount > scheduleBalance) {
+      window.alert(`Enter a payment between ₹0.01 and ${fmtM(scheduleBalance)}.`)
+      return
+    }
+
+    productPaymentSubmitting.current = true
+    setSavingProductPayment(true)
+    let paymentError
+    try {
+      const response = await supabase.rpc('record_customer_sale_payment', {
+        p_sale_id: productPaymentModal.id,
+        p_schedule_id: productPaymentSchedule.id,
+        p_amount: amount,
+        p_payment_method: productPaymentForm.payment_method,
+        p_payment_date: productPaymentForm.payment_date,
+        p_reference: productPaymentForm.reference.trim(),
+        p_notes: productPaymentForm.notes.trim(),
+        p_idempotency_key: createPaymentRequestKey(),
+      })
+      paymentError = response.error
+    } catch (error) {
+      productPaymentSubmitting.current = false
+      setSavingProductPayment(false)
+      window.alert(`Could not record customer payment: ${error.message}`)
+      return
+    }
+    if (paymentError) {
+      productPaymentSubmitting.current = false
+      setSavingProductPayment(false)
+      window.alert(`Could not record customer payment: ${paymentError.message}`)
+      return
+    }
+
+    try {
+      const refreshedSales = await loadProductEmiSales()
+      setProductEmiSales(refreshedSales)
+      setProductEmiError('')
+      setProductPaymentModal(null)
+      setProductPaymentSchedule(null)
+      setProductEmiDetails(refreshedSales.find(sale => sale.id === productPaymentModal.id) || null)
+    } catch (error) {
+      window.alert(`Payment was recorded, but product EMI details could not be refreshed: ${error.message}`)
+      setProductEmiError(error.message)
+      setProductPaymentModal(null)
+      setProductPaymentSchedule(null)
+    } finally {
+      productPaymentSubmitting.current = false
+      setSavingProductPayment(false)
+    }
+  }
+
   // Filter and sort
   const filtered = customers
     .filter(c => 
@@ -476,6 +638,16 @@ export default function EMI() {
           >
             History
           </button>
+          <button
+            onClick={() => setActiveTab('product')}
+            className={`px-3 sm:px-4 py-2 rounded-md font-medium text-xs sm:text-sm transition ${
+              activeTab === 'product'
+                ? 'bg-brand text-white'
+                : 'text-gray-600 hover:bg-gray-200'
+            }`}
+          >
+            Product EMI
+          </button>
         </div>
       </div>
 
@@ -485,8 +657,10 @@ export default function EMI() {
           type="text"
           placeholder="Search customer name or mobile..."
           className="input flex-1"
-          value={activeTab === 'pending' ? search : historySearch}
-          onChange={e => activeTab === 'pending' ? setSearch(e.target.value) : setHistorySearch(e.target.value)}
+          value={activeTab === 'pending' ? search : activeTab === 'product' ? productEmiSearch : historySearch}
+          onChange={e => activeTab === 'pending'
+            ? setSearch(e.target.value)
+            : activeTab === 'product' ? setProductEmiSearch(e.target.value) : setHistorySearch(e.target.value)}
         />
         {activeTab === 'pending' && (
           <select 
@@ -734,6 +908,34 @@ export default function EMI() {
         )}
       </div>
         </>
+      ) : activeTab === 'product' ? (
+        <ProductEmiContent
+          sales={productEmiSales}
+          search={productEmiSearch}
+          error={productEmiError}
+          onOpenDetails={setProductEmiDetails}
+          onRecordPayment={(sale, schedule) => {
+            const payableSchedule = schedule || sale.payment_schedules
+              .filter(item => Number(item.installment_number) > 0
+                && item.payment_status !== 'cancelled'
+                && Number(item.paid_amount) < Number(item.amount))
+              .sort((a, b) => a.due_date.localeCompare(b.due_date))[0]
+            if (!payableSchedule) {
+              window.alert('There is no unpaid installment to collect.')
+              return
+            }
+            setProductEmiDetails(null)
+            setProductPaymentModal(sale)
+            setProductPaymentSchedule(payableSchedule)
+            setProductPaymentForm({
+              amount: String(Math.max(0, Number(payableSchedule.amount) - Number(payableSchedule.paid_amount))),
+              payment_method: 'cash',
+              payment_date: todayDate(),
+              reference: '',
+              notes: '',
+            })
+          }}
+        />
       ) : (
         <>
           {/* EMI History Tab */}
@@ -999,6 +1201,212 @@ export default function EMI() {
           </ModalFooter>
         </Modal>
       )}
+
+      {productEmiDetails && (
+        <Modal title="Product sale EMI details" onClose={() => setProductEmiDetails(null)} size="lg">
+          <div className="space-y-4">
+            <section className="rounded-lg bg-blue-50 p-3">
+              <div className="font-semibold text-blue-900">{productEmiDetails.customer_name}</div>
+              <div className="text-sm text-blue-800">{productEmiDetails.customer_mobile}</div>
+              <div className="mt-2 text-xs text-blue-700">
+                Purchased {fmtD(productEmiDetails.created_at)} · Total {fmtM(productEmiDetails.total_amount)}
+                {' · '}Paid {fmtM(productEmiDetails.paid_amount)} · Balance {fmtM(productEmiDetails.balance_amount)}
+              </div>
+            </section>
+
+            <section>
+              <h3 className="mb-2 text-sm font-semibold">Products</h3>
+              <div className="space-y-1">
+                {productEmiDetails.items.map(item => (
+                  <div key={item.id} className="flex justify-between gap-3 text-sm">
+                    <span>{item.product_name} × {item.quantity}</span>
+                    <span className="font-medium">{fmtM(item.total_amount)}</span>
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            <section>
+              <div className="mb-2 flex items-center justify-between gap-3">
+                <h3 className="text-sm font-semibold">Installment schedule</h3>
+                {productEmiDetails.next_due && (
+                  <span className="text-xs text-orange-700">
+                    Next: {fmtD(productEmiDetails.next_due.due_date)} · {fmtM(Number(productEmiDetails.next_due.amount) - Number(productEmiDetails.next_due.paid_amount))}
+                  </span>
+                )}
+              </div>
+              <div className="overflow-auto rounded border">
+                <table className="w-full min-w-[560px] text-xs">
+                  <thead className="bg-gray-50"><tr><th className="p-2 text-left">Installment</th><th className="p-2 text-left">Due date</th><th className="p-2 text-right">Amount</th><th className="p-2 text-right">Paid</th><th className="p-2 text-left">Status</th></tr></thead>
+                  <tbody>{productEmiDetails.payment_schedules.map(schedule => (
+                    <tr key={schedule.id} className="border-t">
+                      <td className="p-2">{Number(schedule.installment_number) === 0 ? 'Advance' : `Installment ${schedule.installment_number}`}</td>
+                      <td className="p-2">{fmtD(schedule.due_date)}</td>
+                      <td className="p-2 text-right">{fmtM(schedule.amount)}</td>
+                      <td className="p-2 text-right">{fmtM(schedule.paid_amount)}</td>
+                      <td className="p-2">{schedule.payment_status}</td>
+                    </tr>
+                  ))}</tbody>
+                </table>
+              </div>
+            </section>
+
+            <section>
+              <h3 className="mb-2 text-sm font-semibold">Previous payments</h3>
+              {productEmiDetails.payment_transactions.length === 0 ? (
+                <p className="text-sm text-gray-500">No payments recorded.</p>
+              ) : (
+                <div className="max-h-48 space-y-2 overflow-auto">
+                  {productEmiDetails.payment_transactions.map(transaction => (
+                    <div key={transaction.id} className="flex justify-between gap-3 border-b pb-2 text-sm">
+                      <div>
+                        <div className="font-medium">{fmtD(transaction.payment_date)} · {transaction.payment_method.replace('_', ' ')}</div>
+                        {transaction.reference && <div className="text-xs text-gray-500">Ref: {transaction.reference}</div>}
+                        {transaction.notes && <div className="text-xs text-gray-500">{transaction.notes}</div>}
+                      </div>
+                      <div className={transaction.transaction_type === 'refund' ? 'text-red-600' : 'text-green-700'}>
+                        {transaction.transaction_type === 'refund' ? '−' : ''}{fmtM(transaction.amount)}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            {productEmiDetails.next_due && (
+              <button
+                type="button"
+                className="btn-primary rounded-lg px-4 py-2 text-sm"
+                onClick={() => {
+                  const schedule = productEmiDetails.payment_schedules
+                    .filter(item => Number(item.installment_number) > 0
+                      && item.payment_status !== 'cancelled'
+                      && Number(item.paid_amount) < Number(item.amount))
+                    .sort((a, b) => a.due_date.localeCompare(b.due_date))[0]
+                  if (!schedule) return
+                  setProductPaymentModal(productEmiDetails)
+                  setProductPaymentSchedule(schedule)
+                  setProductPaymentForm({
+                    amount: String(Number(schedule.amount) - Number(schedule.paid_amount)),
+                    payment_method: 'cash',
+                    payment_date: todayDate(),
+                    reference: '',
+                    notes: '',
+                  })
+                  setProductEmiDetails(null)
+                }}
+              >
+                Record next installment
+              </button>
+            )}
+          </div>
+        </Modal>
+      )}
+
+      {productPaymentModal && productPaymentSchedule && (
+        <Modal title="Record product EMI payment" onClose={() => {
+          if (!savingProductPayment) {
+            setProductPaymentModal(null)
+            setProductPaymentSchedule(null)
+          }
+        }} size="sm">
+          <form onSubmit={recordProductSalePayment} className="space-y-3">
+            <div className="rounded-lg bg-blue-50 p-3 text-sm">
+              <div className="font-semibold">{productPaymentModal.customer_name}</div>
+              <div className="text-xs text-gray-600">
+                Installment {productPaymentSchedule.installment_number} · Due {fmtD(productPaymentSchedule.due_date)}
+              </div>
+              <div className="mt-1 text-xs text-gray-600">
+                Remaining: {fmtM(Number(productPaymentSchedule.amount) - Number(productPaymentSchedule.paid_amount))}
+              </div>
+            </div>
+            <div>
+              <label className="label">Amount *</label>
+              <input
+                required
+                type="number"
+                min="0.01"
+                max={Number(productPaymentSchedule.amount) - Number(productPaymentSchedule.paid_amount)}
+                step="0.01"
+                className="input"
+                value={productPaymentForm.amount}
+                onChange={event => setProductPaymentForm(form => ({ ...form, amount: event.target.value }))}
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="label">Payment method</label>
+                <select className="input" value={productPaymentForm.payment_method} onChange={event => setProductPaymentForm(form => ({ ...form, payment_method: event.target.value }))}>
+                  <option value="cash">Cash</option><option value="upi">UPI</option><option value="bank_transfer">Bank transfer</option>
+                </select>
+              </div>
+              <div>
+                <label className="label">Payment date</label>
+                <input required type="date" max={todayDate()} className="input" value={productPaymentForm.payment_date} onChange={event => setProductPaymentForm(form => ({ ...form, payment_date: event.target.value }))} />
+              </div>
+            </div>
+            <div><label className="label">Reference</label><input className="input" value={productPaymentForm.reference} onChange={event => setProductPaymentForm(form => ({ ...form, reference: event.target.value }))} /></div>
+            <div><label className="label">Notes</label><textarea className="input min-h-16" value={productPaymentForm.notes} onChange={event => setProductPaymentForm(form => ({ ...form, notes: event.target.value }))} /></div>
+            <ModalFooter>
+              <button type="button" className="btn" disabled={savingProductPayment} onClick={() => { setProductPaymentModal(null); setProductPaymentSchedule(null) }}>Cancel</button>
+              <button type="submit" className="btn-primary rounded-lg px-4 py-1.5 text-sm" disabled={savingProductPayment}>{savingProductPayment ? 'Saving…' : 'Save payment'}</button>
+            </ModalFooter>
+          </form>
+        </Modal>
+      )}
+    </div>
+  )
+}
+
+function ProductEmiContent({ sales, search, error, onOpenDetails, onRecordPayment }) {
+  if (error) {
+    return <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">Product-sale EMI data could not be loaded: {error}</div>
+  }
+
+  const term = search.trim().toLowerCase()
+  const visibleSales = sales.filter(sale => [
+    sale.customer_name,
+    sale.customer_mobile,
+    ...sale.items.map(item => item.product_name),
+  ].some(value => String(value || '').toLowerCase().includes(term)))
+  const totalBalance = visibleSales.reduce((sum, sale) => sum + sale.balance_amount, 0)
+
+  return (
+    <div className="space-y-4">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div className="card"><div className="text-xs text-gray-500">EMI sales</div><div className="text-xl font-semibold">{visibleSales.length}</div></div>
+        <div className="card"><div className="text-xs text-gray-500">Outstanding balance</div><div className="text-xl font-semibold text-red-600">{fmtM(totalBalance)}</div></div>
+        <div className="card"><div className="text-xs text-gray-500">Upcoming installments</div><div className="text-xl font-semibold text-orange-600">{visibleSales.filter(sale => sale.next_due).length}</div></div>
+      </div>
+      <div className="card overflow-auto">
+        {visibleSales.length === 0 ? (
+          <div className="py-8 text-center text-sm text-gray-400">{search ? 'No product EMI sales match your search.' : 'No product sales on EMI yet.'}</div>
+        ) : (
+          <table className="w-full min-w-[1000px] text-xs">
+            <thead><tr className="border-b bg-gray-50 text-left">
+              <th className="th">Customer</th><th className="th">Mobile</th><th className="th">Product</th><th className="th">Sale date</th><th className="th">Total</th><th className="th">Paid</th><th className="th">Balance</th><th className="th">Next installment</th><th className="th">Details</th>
+            </tr></thead>
+            <tbody>{visibleSales.map(sale => (
+              <tr key={sale.id} className="border-b border-gray-100 hover:bg-blue-50">
+                <td className="td font-medium">{sale.customer_name}</td>
+                <td className="td">{sale.customer_mobile}</td>
+                <td className="td">{sale.items.map(item => `${item.product_name} × ${item.quantity}`).join(', ')}</td>
+                <td className="td">{fmtD(sale.created_at)}</td>
+                <td className="td">{fmtM(sale.total_amount)}</td>
+                <td className="td text-green-700">{fmtM(sale.paid_amount)}</td>
+                <td className="td font-semibold text-red-600">{fmtM(sale.balance_amount)}</td>
+                <td className="td">{sale.next_due ? <>{fmtD(sale.next_due.due_date)} · {fmtM(Number(sale.next_due.amount) - Number(sale.next_due.paid_amount))}</> : 'All paid'}</td>
+                <td className="td">
+                  <div className="flex gap-2">
+                    <button className="text-indigo-600 hover:underline" onClick={() => onOpenDetails(sale)}>View</button>
+                    {sale.next_due && <button className="text-green-700 hover:underline" onClick={() => onRecordPayment(sale, sale.next_due)}>Collect</button>}
+                  </div>
+                </td>
+              </tr>
+            ))}</tbody>
+          </table>
+        )}
+      </div>
     </div>
   )
 }
