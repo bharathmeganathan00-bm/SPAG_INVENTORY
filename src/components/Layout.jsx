@@ -8,6 +8,7 @@ const NAV = [
   { to:'/',            label:'Overview',    icon:'▦', roles:['admin','manager','technician'] },
   { to:'/sales',       label:'Sales',        icon:'◈', roles:['admin','manager'] },
   { to:'/vendors',     label:'Vendors',      icon:'▤', roles:['admin','manager'] },
+  { to:'/vendor-products', label:'Vendor products', icon:'▣', roles:['admin','manager'] },
   { to:'/inventory',   label:'Service Stock',icon:'◧', roles:['admin','manager'] },
   { to:'/customers',   label:'Customers',    icon:'👥', roles:['admin','manager','technician'] },
   { to:'/enquiry',     label:'Enquiries',    icon:'⌕', roles:['admin','manager'] },

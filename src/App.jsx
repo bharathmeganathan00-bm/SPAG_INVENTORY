@@ -65,6 +65,7 @@ function AppRoutes() {
         <Route index element={user?.platformOwner ? <Navigate to="/tenant-activity" replace /> : <Dashboard />} />
         <Route path="sales"      element={<Protected roles={['admin','manager']}><Sales /></Protected>} />
         <Route path="vendors"    element={<Protected roles={['admin','manager']}><Vendors /></Protected>} />
+        <Route path="vendor-products" element={<Protected roles={['admin','manager']}><Vendors productsOnly /></Protected>} />
         <Route path="vendors/:vendorId" element={<Protected roles={['admin','manager']}><VendorPayments /></Protected>} />
         <Route path="vendor-payments" element={<Protected roles={['admin','manager']}><VendorPayments /></Protected>} />
         <Route path="inventory"  element={<Protected roles={['admin','manager']}><Inventory /></Protected>} />

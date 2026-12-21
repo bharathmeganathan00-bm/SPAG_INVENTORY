@@ -4,6 +4,7 @@ import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
 import { useBusiness } from '../context/BusinessContext'
 import { fmt12 } from '../lib/utils'
+import { getVendorProductCategoryGroups } from '../lib/vendorProductCategories'
 import Modal, { ModalFooter } from '../components/Modal'
 import Toast from '../components/Toast'
 
@@ -66,11 +67,16 @@ export default function Sales() {
   const navigate = useNavigate()
   const [vendors, setVendors] = useState([])
   const [products, setProducts] = useState([])
+  const [purifierModels, setPurifierModels] = useState([])
   const [sales, setSales] = useState([])
   const [expandedSaleId, setExpandedSaleId] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [saleModal, setSaleModal] = useState(false)
+  const [saleProductGroup, setSaleProductGroup] = useState('')
+  const [saleProductCategory, setSaleProductCategory] = useState('')
+  const [salePurifierModelId, setSalePurifierModelId] = useState('')
+  const [saleProductSearch, setSaleProductSearch] = useState('')
   const [savingSale, setSavingSale] = useState(false)
   const saleSubmitting = useRef(false)
   const [billSale, setBillSale] = useState(null)
@@ -102,13 +108,14 @@ export default function Sales() {
     setLoading(true)
     setError('')
     try {
-      const [vendorRows, productRows, saleRows, itemRows, scheduleRows, transactionRows] = await Promise.all([
+      const [vendorRows, productRows, saleRows, itemRows, scheduleRows, transactionRows, purifierModelRows] = await Promise.all([
         fetchAll(supabase.from('vendors').select('id,name').order('name')),
         fetchAll(supabase.from('vendor_products').select('*').eq('is_active', true).order('name')),
         fetchAll(supabase.from('sales').select('*').order('created_at', { ascending: false })),
         fetchAll(supabase.from('sale_items').select('*').order('created_at', { ascending: false })),
         fetchAll(supabase.from('customer_sale_payment_schedules').select('*').order('due_date')),
         fetchAll(supabase.from('customer_sale_payment_transactions').select('*').order('payment_date', { ascending: false })),
+        fetchAll(supabase.from('products').select('id,name,model').eq('category', 'Purifier').order('name')),
       ])
       const itemsBySale = new Map()
       itemRows.forEach(item => {
@@ -147,12 +154,14 @@ export default function Sales() {
       })
       setVendors(vendorRows)
       setProducts(productRows)
+      setPurifierModels(purifierModelRows)
       setSales(mappedSales)
       return mappedSales
     } catch (loadError) {
       setError(`Unable to load sales data: ${loadError.message}`)
       setVendors([])
       setProducts([])
+      setPurifierModels([])
       setSales([])
       return []
     } finally {
@@ -162,6 +171,7 @@ export default function Sales() {
 
   useEffect(() => { void load() }, [])
 
+  const vendorNames = new Map(vendors.map(vendor => [vendor.id, vendor.name]))
   const selectedProduct = products.find(product => product.id === saleForm.product_id)
   const sellingPrice = Number(saleForm.selling_price)
   const quantity = Number(saleForm.quantity)
@@ -204,6 +214,18 @@ export default function Sales() {
       && Boolean(item)
   }), [sales, fromDate, toDate, productFilter, vendorFilter, search])
 
+  const saleProductCategoryGroups = useMemo(() => getVendorProductCategoryGroups(products), [products])
+  const saleProductGroupDetails = saleProductCategoryGroups.find(group => group.name === saleProductGroup)
+  const salePurifierModel = purifierModels.find(model => model.id === salePurifierModelId)
+  const productsForSaleSelection = products.filter(product => {
+    if (saleProductCategory) return product.category === saleProductCategory
+    if (!salePurifierModel) return false
+    return product.category === 'Combo Set'
+      && (product.name === salePurifierModel.name || product.name === salePurifierModel.model)
+  }).filter(product => !saleProductSearch.trim()
+    || `${product.name} ${product.category} ${vendorNames.get(product.vendor_id) || ''}`
+      .toLowerCase().includes(saleProductSearch.trim().toLowerCase()))
+
   function chooseProduct(productId) {
     const product = products.find(row => row.id === productId)
     setSaleForm(form => ({
@@ -211,6 +233,22 @@ export default function Sales() {
       product_id: productId,
       selling_price: product ? String(product.min_selling_price) : '',
     }))
+  }
+
+  function openSaleModal() {
+    setSaleProductGroup('')
+    setSaleProductCategory('')
+    setSalePurifierModelId('')
+    setSaleProductSearch('')
+    setSaleModal(true)
+  }
+
+  function closeSaleModal() {
+    setSaleModal(false)
+    setSaleProductGroup('')
+    setSaleProductCategory('')
+    setSalePurifierModelId('')
+    setSaleProductSearch('')
   }
 
   async function completeSale(event) {
@@ -251,7 +289,7 @@ export default function Sales() {
       setSavingSale(false)
       return setToast({ message: 'Sale completed, but its bill reference could not be loaded.', type: 'error' })
     }
-    setSaleModal(false)
+    closeSaleModal()
     setSaleForm({
       customer_name: '', customer_mobile: '', product_id: '', quantity: 1, selling_price: '',
       payment_plan: 'full', payment_method: 'cash', payment_date: todayDate(),
@@ -526,7 +564,6 @@ export default function Sales() {
   }
 
   const productNames = new Map(products.map(product => [product.id, product.name]))
-  const vendorNames = new Map(vendors.map(vendor => [vendor.id, vendor.name]))
 
   return (
     <div>
@@ -535,7 +572,7 @@ export default function Sales() {
           <h1 className="page-title mb-1">Sales</h1>
           <p className="text-sm text-gray-500">Create sales from your vendor catalog. Click a customer name to view sale status and actions.</p>
         </div>
-        {canManage && <button className="btn-primary rounded-lg px-4 py-2 text-sm" disabled={products.length === 0} onClick={() => setSaleModal(true)}>+ Add Sale</button>}
+        {canManage && <button className="btn-primary rounded-lg px-4 py-2 text-sm" disabled={products.length === 0} onClick={openSaleModal}>+ Add Sale</button>}
       </div>
 
       {error && <div role="alert" className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</div>}
@@ -626,7 +663,7 @@ export default function Sales() {
         </div>
       )}
 
-      {saleModal && <Modal title="Add Sale" onClose={() => setSaleModal(false)} size="lg">
+      {saleModal && <Modal title="Add Sale" onClose={closeSaleModal} size="lg">
         <form onSubmit={completeSale} className="space-y-4">
           <section>
             <h3 className="text-sm font-semibold text-slate-700 mb-2">Customer information</h3>
@@ -638,7 +675,83 @@ export default function Sales() {
           <section>
             <h3 className="text-sm font-semibold text-slate-700 mb-2">Product information</h3>
             <div className="space-y-3">
-              <div><label className="label">Select Product *</label><select required className="input" value={saleForm.product_id} onChange={event => chooseProduct(event.target.value)}><option value="">Select a vendor product</option>{products.map(product => <option key={product.id} value={product.id}>{product.name} ({product.stock_quantity} in stock)</option>)}</select></div>
+              <div className="rounded-lg border border-gray-100 p-3">
+                {!saleProductGroup ? (
+                  <>
+                    <p className="mb-2 text-sm font-medium text-slate-700">1. Choose a product category</p>
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      {saleProductCategoryGroups.map(group => {
+                        const count = group.isCombo
+                          ? purifierModels.length
+                          : products.filter(product => group.categories.includes(product.category)).length
+                        return <button key={group.name} type="button" className="rounded-lg border border-gray-200 px-3 py-2 text-left hover:border-brand hover:bg-teal-50" onClick={() => {
+                          setSaleProductGroup(group.name)
+                          setSaleProductCategory('')
+                          setSalePurifierModelId('')
+                        }}>
+                          <span className="block text-sm font-medium">{group.name}</span>
+                          <span className="text-xs text-gray-500">{count} {group.isCombo ? 'purifier models' : 'products'}</span>
+                        </button>
+                      })}
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="mb-2 flex flex-wrap items-center gap-2">
+                      <button type="button" className="btn btn-sm" onClick={() => {
+                        if (saleProductCategory || salePurifierModelId) {
+                          setSaleProductCategory('')
+                          setSalePurifierModelId('')
+                          setSaleProductSearch('')
+                        } else {
+                          setSaleProductGroup('')
+                        }
+                      }}>← Back</button>
+                      <span className="text-sm text-gray-500">{saleProductGroup}</span>
+                      {saleProductCategory && <><span className="text-gray-300">/</span><span className="text-sm font-medium">{saleProductCategory}</span></>}
+                      {salePurifierModel && <><span className="text-gray-300">/</span><span className="text-sm font-medium">{salePurifierModel.name}</span></>}
+                    </div>
+
+                    {!saleProductCategory && !salePurifierModelId && !saleProductGroupDetails?.isCombo ? (
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        {(saleProductGroupDetails?.categories || []).map(category => {
+                          const count = products.filter(product => product.category === category).length
+                          return <button key={category} type="button" className="rounded-lg border border-gray-200 px-3 py-2 text-left hover:border-brand hover:bg-teal-50" onClick={() => setSaleProductCategory(category)}>
+                            <span className="block text-sm font-medium">{category}</span>
+                            <span className="text-xs text-gray-500">{count} products</span>
+                          </button>
+                        })}
+                      </div>
+                    ) : saleProductGroupDetails?.isCombo && !salePurifierModelId ? (
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        {purifierModels.map(model => <button key={model.id} type="button" className="rounded-lg border border-gray-200 px-3 py-2 text-left hover:border-brand hover:bg-teal-50" onClick={() => setSalePurifierModelId(model.id)}>
+                          <span className="block text-sm font-medium">{model.name}</span>
+                          <span className="text-xs text-gray-500">{model.model}</span>
+                        </button>)}
+                        {purifierModels.length === 0 && <p className="col-span-full py-3 text-center text-sm text-gray-500">No purifier models are available.</p>}
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        <input className="input text-sm" placeholder="Search products in this category…" value={saleProductSearch} onChange={event => setSaleProductSearch(event.target.value)} />
+                        {productsForSaleSelection.length === 0 ? (
+                          <p className="py-3 text-center text-sm text-gray-500">No products match this category and search.</p>
+                        ) : <div className="max-h-48 space-y-2 overflow-y-auto">
+                          {productsForSaleSelection.map(product => <button key={product.id} type="button" disabled={Number(product.stock_quantity) < 1} className={`w-full rounded-lg border p-3 text-left ${saleForm.product_id === product.id ? 'border-teal-600 bg-teal-50' : 'border-gray-200'} disabled:cursor-not-allowed disabled:opacity-50`} onClick={() => chooseProduct(product.id)}>
+                            <span className="flex items-start justify-between gap-2">
+                              <span>
+                                <span className="block text-sm font-medium">{product.name}</span>
+                                <span className="block text-xs text-gray-500">{vendorNames.get(product.vendor_id) || 'Vendor'} · {product.stock_quantity} in stock</span>
+                              </span>
+                              <span className="whitespace-nowrap text-sm font-medium text-green-700">{currency(product.min_selling_price)}+</span>
+                            </span>
+                          </button>)}
+                        </div>}
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+              {selectedProduct && <div className="rounded-lg bg-teal-50 px-3 py-2 text-sm"><span className="text-gray-600">Selected product:</span> <strong>{selectedProduct.name}</strong></div>}
               {selectedProduct && <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 rounded-lg bg-gray-50 p-3 text-sm">
                 <div><div className="text-xs text-gray-500">Available Quantity</div><div className="font-medium">{selectedProduct.stock_quantity}</div></div>
                 <div><div className="text-xs text-gray-500">Minimum Sale Price</div><div className="font-medium">{currency(selectedProduct.min_selling_price)}</div></div>
@@ -669,7 +782,7 @@ export default function Sales() {
               </>}
             </div>
           </section>
-          <ModalFooter><button type="button" className="btn" onClick={() => setSaleModal(false)}>Cancel</button><button disabled={savingSale || !selectedProduct || Boolean(priceInvalid) || Boolean(stockInvalid) || Boolean(emiInvalid)} className="btn-primary rounded-lg px-4 py-1.5 text-sm disabled:opacity-50">{savingSale ? 'Completing…' : 'Complete Sale'}</button></ModalFooter>
+          <ModalFooter><button type="button" className="btn" onClick={closeSaleModal}>Cancel</button><button disabled={savingSale || !selectedProduct || Boolean(priceInvalid) || Boolean(stockInvalid) || Boolean(emiInvalid)} className="btn-primary rounded-lg px-4 py-1.5 text-sm disabled:opacity-50">{savingSale ? 'Completing…' : 'Complete Sale'}</button></ModalFooter>
         </form>
       </Modal>}
       {editModal && editForm && <Modal title={`Edit Sale · ${editModal.id.slice(0, 8).toUpperCase()}`} onClose={() => { setEditModal(null); setEditForm(null) }} size="lg">
