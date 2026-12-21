@@ -229,7 +229,7 @@ export default function Vendors({ productsOnly = false }) {
     await load()
   }
 
-  function openProduct(product = null) {
+  function openProduct(product = null, vendorId = '') {
     setProductModal(product || {})
     setProductForm(product ? {
       vendor_id: product.vendor_id,
@@ -243,7 +243,7 @@ export default function Vendors({ productsOnly = false }) {
       description: product.description || '',
       service_required: product.service_required === true,
       is_active: product.is_active,
-    } : { ...emptyProduct, vendor_id: vendors.find(vendor => vendor.status !== 'archived')?.id || '' })
+    } : { ...emptyProduct, vendor_id: vendorId || vendors.find(vendor => vendor.status !== 'archived')?.id || '' })
   }
 
   async function saveProduct(event) {
@@ -521,6 +521,7 @@ export default function Vendors({ productsOnly = false }) {
                   <td className="td">{summary?.nextDueDate || '—'}</td>
                   <td className="td"><span className={`badge ${vendor.status === 'archived' ? 'badge-gray' : 'badge-ok'}`}>{vendor.status || 'active'}</span></td>
                   {canManage && <td className="td"><div className="flex gap-1">
+                    {vendor.status !== 'archived' && <button className="btn btn-sm" title={`Add product for ${vendor.name}`} onClick={() => openProduct(null, vendor.id)}>+ Product</button>}
                     <button className="btn btn-sm" onClick={() => navigate(`/vendors/${vendor.id}`)}>Details</button>
                     <button className="btn btn-sm" onClick={() => openVendor(vendor)}>Edit</button>
                     <button className="btn btn-sm text-red-600" onClick={() => void deleteVendor(vendor)}>Delete</button>
