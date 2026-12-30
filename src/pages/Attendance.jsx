@@ -1,5 +1,6 @@
 // QR check-in / check-out uses the attendance RPC and IST dates.
 import React, { useState, useEffect, useRef } from 'react'
+import { Link } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext.jsx'
 import { supabase } from '../lib/supabase'
 import { isServiceTeamRole } from '../lib/roles'
@@ -289,7 +290,13 @@ export default function Attendance() {
     <div className="min-h-screen bg-[#f3f6f7] py-4 sm:py-8 px-3 sm:px-4">
       <div className="max-w-3xl mx-auto">
         {/* Header */}
-        <div className="text-center mb-5 sm:mb-6">
+        <div className="relative mb-5 text-center sm:mb-6">
+          <div className="mb-3 text-left sm:absolute sm:left-0 sm:top-0 sm:mb-0">
+            <Link to="/" className="btn inline-flex items-center gap-2">
+              <span aria-hidden="true">←</span>
+              Back to Overview
+            </Link>
+          </div>
           <div className="w-14 h-14 sm:w-16 sm:h-16 bg-white border border-gray-200 rounded-2xl shadow-sm flex items-center justify-center mx-auto mb-3 text-2xl sm:text-3xl text-brand">◷</div>
           <h1 className="text-2xl sm:text-3xl font-bold text-slate-800">Attendance</h1>
           <p className="text-gray-500 text-xs sm:text-sm mt-1">📅 {formatDate(getTodayDate())} · IST</p>

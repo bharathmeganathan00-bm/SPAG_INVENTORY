@@ -1,34 +1,32 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
-import { useBusiness } from '../context/BusinessContext'
-import { fmtM, logAction } from '../lib/utils'
+import { BUSINESS_TARGET, fmtM, logAction } from '../lib/utils'
 import { format, subMonths, addMonths, startOfMonth, endOfMonth } from 'date-fns'
 import { Bar, Doughnut } from 'react-chartjs-2'
 import { Chart as ChartJS, CategoryScale, LinearScale, BarElement, Title, Tooltip, Legend, ArcElement, PointElement, LineElement, LineController } from 'chart.js'
 ChartJS.register(CategoryScale, LinearScale, BarElement, Title, Tooltip, Legend, ArcElement, PointElement, LineElement, LineController)
 
+const B2C_TARGET_KEY = 'b2c_monthly_target'
+
 export default function Analytics() {
   const { user }           = useAuth()
-  const { business, setBusiness } = useBusiness()
   const [monthDate, setM]  = useState(new Date())
   const [movements, setMov]= useState([])
   const [onlineOrders, setOnlineOrders] = useState([])
   const [enquiries, setEnquiries] = useState([])
   const [serviceCalls, setServiceCalls] = useState([]) // customer payments (income source)
   const [priceMap, setPriceMap] = useState({})         // stock id/name -> cost basis = max(PP, LP)
-  const [target, setTarget]= useState(business==='b2c'?1500000:3500000)
+  const [target, setTarget]= useState(BUSINESS_TARGET.b2c)
   const [anaShared, setShared] = useState(false)
   const isMgr = user.role === 'manager'
-  const isB2C = business === 'b2c'
 
-  useEffect(() => { loadTarget() }, [business, user.tenant_id])
-  useEffect(() => { loadData() }, [business, monthDate])
+  useEffect(() => { loadTarget() }, [user.tenant_id])
+  useEffect(() => { loadData() }, [user.tenant_id, monthDate])
 
   async function loadTarget() {
-    const key = business==='b2c'?'b2c_monthly_target':'b2b_monthly_target'
-    const { data } = await supabase.from('app_settings').select('value').eq('tenant_id', user.tenant_id).eq('key', key).single()
-    setTarget(data ? Number(data.value) : (business==='b2c'?1500000:3500000))
+    const { data } = await supabase.from('app_settings').select('value').eq('tenant_id', user.tenant_id).eq('key', B2C_TARGET_KEY).single()
+    setTarget(data ? Number(data.value) : BUSINESS_TARGET.b2c)
     const { data: a } = await supabase.from('app_settings').select('value').eq('tenant_id', user.tenant_id).eq('key','analytics_shared').single()
     setShared(a?.value==='true')
   }
@@ -40,11 +38,11 @@ export default function Analytics() {
     const monthEnd    = format(endOfMonth(monthDate),'yyyy-MM-dd')+'T23:59:59'
     const [movRes, ordersRes, enquiriesRes, scRes, custRes, stockRes] = await Promise.all([
       supabase.from('stock_movements')
-        .select('*').eq('business', business)
+        .select('*').eq('business', 'b2c')
         .gte('created_at', windowStart).lte('created_at', monthEnd)
         .order('created_at',{ascending:false}),
       supabase.from('online_orders')
-        .select('*').eq('business', business)
+        .select('*').eq('business', 'b2c')
         .gte('created_at', windowStart).lte('created_at', monthEnd)
         .order('created_at',{ascending:false}),
       supabase.from('call_enquiries')
@@ -56,7 +54,7 @@ export default function Analytics() {
         .gte('call_datetime', windowStart).lte('call_datetime', monthEnd)
         .order('call_datetime',{ascending:false}),
       supabase.from('customers').select('id,business_type'),
-      supabase.from('stock').select('id,name,purchase_price').eq('business', business),
+      supabase.from('stock').select('id,name,purchase_price').eq('business', 'b2c'),
     ])
 
     // Cost basis per stock item = purchase price (PP)
@@ -68,14 +66,16 @@ export default function Analytics() {
     })
     setPriceMap(pm)
 
-    // Keep only service calls whose customer belongs to the current business
-    const custBiz = {}
-    ;(custRes.data||[]).forEach(c => { custBiz[c.id] = c.business_type })
-    setServiceCalls((scRes.data||[]).filter(sc => custBiz[sc.customer_id] === business))
+    const customerBusinesses = new Map((custRes.data || []).map(customer => [customer.id, customer.business_type]))
+    setServiceCalls((scRes.data || []).filter(call => customerBusinesses.get(call.customer_id) === 'b2c'))
 
     setMov(movRes.data||[])
     setOnlineOrders(ordersRes.data||[])
-    setEnquiries(enquiriesRes.data||[])
+    setEnquiries((enquiriesRes.data || []).filter(enquiry => {
+      const businessType = customerBusinesses.get(enquiry.customer_id) || enquiry.customer_business_type?.toLowerCase()
+      // Walk-in enquiries can be saved before they have a customer or business type.
+      return !businessType || businessType === 'b2c'
+    }))
   }
 
   async function toggleShare() {
@@ -86,10 +86,9 @@ export default function Analytics() {
   }
 
   async function saveTarget(val) {
-    const key = business==='b2c'?'b2c_monthly_target':'b2b_monthly_target'
-    await supabase.from('app_settings').update({ value: val.toString() }).eq('tenant_id', user.tenant_id).eq('key', key)
+    await supabase.from('app_settings').update({ value: val.toString() }).eq('tenant_id', user.tenant_id).eq('key', B2C_TARGET_KEY)
     setTarget(Number(val))
-    await logAction(user, 'settings', `${business.toUpperCase()} monthly target updated to ${fmtM(Number(val))}`)
+    await logAction(user, 'settings', `B2C monthly target updated to ${fmtM(Number(val))}`)
   }
 
   // Expense per unit = purchase price (PP)
@@ -172,12 +171,7 @@ export default function Analytics() {
       <div className="flex items-center justify-between mb-4">
         <div className="flex items-center gap-3">
           <h1 className="page-title mb-0">Analytics</h1>
-          <div className="flex rounded-lg overflow-hidden border border-gray-200 text-xs">
-            <button onClick={()=>setBusiness('b2c')}
-              className={`px-3 py-1.5 font-medium ${isB2C?'bg-blue-500 text-white':'bg-white text-gray-500'}`}>B2C</button>
-            <button onClick={()=>setBusiness('b2b')}
-              className={`px-3 py-1.5 font-medium ${!isB2C?'bg-emerald-500 text-white':'bg-white text-gray-500'}`}>B2B</button>
-          </div>
+          <span className="rounded-lg bg-brand px-3 py-1.5 text-xs font-medium text-white">B2C</span>
         </div>
         <div className="flex gap-2 items-center">
           <button className="btn btn-sm" onClick={()=>setM(m=>subMonths(m,1))}>← Prev</button>
@@ -199,7 +193,7 @@ export default function Analytics() {
               <span className="text-xs">Share analytics with admin — <strong>{anaShared?'ON':'OFF'}</strong></span>
             </div>
             <div className="flex items-center gap-2">
-              <span className="text-xs text-gray-500">{business.toUpperCase()} monthly target:</span>
+              <span className="text-xs text-gray-500">B2C monthly target:</span>
               <input type="number" className="input w-32 text-xs" defaultValue={target}
                 onBlur={e=>saveTarget(e.target.value)} onKeyDown={e=>e.key==='Enter'&&saveTarget(e.target.value)}/>
             </div>
@@ -209,7 +203,7 @@ export default function Analytics() {
 
       {/* Target progress */}
       <div className="card mb-4">
-        <div className="section-title">{business.toUpperCase()} Monthly target — {fmtM(target)}</div>
+        <div className="section-title">B2C Monthly target — {fmtM(target)}</div>
         <div className="flex items-center gap-3 mb-2">
           <div className="flex-1 h-3 bg-gray-100 rounded-full overflow-hidden">
             <div className="h-3 rounded-full transition-all" style={{width:pct+'%',background:barCol}}/>
@@ -250,7 +244,7 @@ export default function Analytics() {
         <div className="card">
           <div className="section-title">Sales vs target — 6 months</div>
           <div className="flex gap-4 text-xs text-gray-500 mb-2">
-            <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-sm inline-block" style={{background:isB2C?'#0B8284':'#059669'}}/> Sales</span>
+            <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-sm inline-block bg-brand"/> Sales</span>
             <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-sm inline-block bg-red-400"/> Target</span>
           </div>
           <div style={{position:'relative',height:180}}>
@@ -258,7 +252,7 @@ export default function Analytics() {
               labels: monthLabels,
               datasets:[
                 { label:'Sales', data: monthlySales,
-                  backgroundColor: isB2C?'rgba(24,95,165,0.7)':'rgba(5,150,105,0.7)', borderRadius:4 },
+                  backgroundColor: 'rgba(24,95,165,0.7)', borderRadius:4 },
                 { label:'Target', data: monthLabels.map(()=>target),
                   type:'line', borderColor:'#EF4444', borderDash:[5,4], borderWidth:2, pointRadius:0, fill:false },
               ]
@@ -283,7 +277,7 @@ export default function Analytics() {
 
       {/* Stock movement table */}
       <div className="card">
-        <div className="section-title">Stock movement — {format(monthDate,"MMMM yyyy")} · {business.toUpperCase()}</div>
+        <div className="section-title">Stock movement — {format(monthDate,"MMMM yyyy")} · B2C</div>
         <div className="overflow-x-auto">
           <table className="w-full text-xs">
             <thead><tr>
@@ -310,7 +304,7 @@ export default function Analytics() {
       {/* Online Sales Analytics */}
       {onlineOrders.length > 0 && (
         <div className="card mt-4">
-          <div className="section-title">Online Sales — {format(monthDate,"MMMM yyyy")} · {business.toUpperCase()}</div>
+          <div className="section-title">Online Sales — {format(monthDate,"MMMM yyyy")} · B2C</div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4">
             <div className="bg-blue-50 rounded-lg p-3">
               <div className="text-xs text-gray-500 mb-1">Total Orders</div>
