@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
 import { fmtM, fmt12, fmtD } from '../lib/utils'
@@ -90,6 +91,7 @@ async function loadProductEmiSales() {
 
 export default function EMI() {
   const { user } = useAuth()
+  const [searchParams, setSearchParams] = useSearchParams()
   const [customers, setCustomers] = useState([])
   const [productEmiSales, setProductEmiSales] = useState([])
   const [loading, setLoading] = useState(true)
@@ -99,7 +101,8 @@ export default function EMI() {
   const [sortBy, setSortBy] = useState('oldest')
   const [collectedModal, setCollectedModal] = useState(null)
   const [notesModal, setNotesModal] = useState(null)
-  const [activeTab, setActiveTab] = useState('pending')
+  const requestedTab = searchParams.get('tab')
+  const activeTab = requestedTab === 'product' || requestedTab === 'history' ? requestedTab : 'pending'
   const [productEmiDetails, setProductEmiDetails] = useState(null)
   const [productPaymentModal, setProductPaymentModal] = useState(null)
   const [productPaymentSchedule, setProductPaymentSchedule] = useState(null)
@@ -117,6 +120,14 @@ export default function EMI() {
   const [monthDate, setMonthDate] = useState(new Date())
   const [selectedDate, setSelectedDate] = useState(null)
   const [billBusy, setBillBusy] = useState(null)
+
+  function setActiveTab(tab) {
+    setSearchParams(params => {
+      if (tab === 'pending') params.delete('tab')
+      else params.set('tab', tab)
+      return params
+    }, { replace: true })
+  }
 
   useEffect(() => {
     loadData()
@@ -1337,7 +1348,7 @@ export default function EMI() {
               <div>
                 <label className="label">Payment method</label>
                 <select className="input" value={productPaymentForm.payment_method} onChange={event => setProductPaymentForm(form => ({ ...form, payment_method: event.target.value }))}>
-                  <option value="cash">Cash</option><option value="upi">UPI</option><option value="bank_transfer">Bank transfer</option>
+                  <option value="cash">Cash</option><option value="upi">UPI</option><option value="bank_transfer">Bank transfer</option><option value="cheque">Cheque</option>
                 </select>
               </div>
               <div>

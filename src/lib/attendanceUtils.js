@@ -1,5 +1,6 @@
 // Attendance utility functions for Supabase operations
 import { supabase } from './supabase';
+import { SERVICE_TEAM_ROLES } from './roles';
 
 const CHECKOUT_LOG_PAGE_SIZE = 500;
 
@@ -562,7 +563,7 @@ export const getAttendanceSummaryToday = async () => {
   const today = getTodayDate()
   const [records, users] = await Promise.all([
     getCheckoutLogsForDate(today),
-    supabase.from('app_users').select('id').eq('role', 'technician').eq('status', 'active'),
+    supabase.from('app_users').select('id').in('role', SERVICE_TEAM_ROLES).eq('status', 'active'),
   ])
   if (users.error) throw users.error
   const completedMinutes = records.reduce((sum, record) => {

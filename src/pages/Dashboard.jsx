@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
 import { useBusiness } from '../context/BusinessContext'
+import { isServiceTeamRole } from '../lib/roles'
 import { fmtM, fmt12, fmtD } from '../lib/utils'
 import { useNavigate } from 'react-router-dom'
 import Modal, { ModalFooter } from '../components/Modal'
@@ -25,17 +26,16 @@ async function fetchAllRows(query) {
 
 export default function Dashboard() {
   const { user }           = useAuth()
-  const { business, inventoryLocation } = useBusiness()
+  const { inventoryLocation, setInventoryLocation } = useBusiness()
   const navigate            = useNavigate()
   const [b2cStats, setB2c] = useState({ total:0, low:0, out:0, value:0 })
-  const [b2bStats, setB2b] = useState({ total:0, low:0, out:0, value:0 })
   const [inventoryItems, setInventoryItems] = useState([])
   const [vendorProducts, setVendorProducts] = useState([])
   const [vendorNames, setVendorNames] = useState({})
   const [overdueEmiBills, setOverdueEmiBills] = useState([])
   const [overdueEmiTotal, setOverdueEmiTotal] = useState(0)
   const [dashboardError, setDashboardError] = useState('')
-  const [targets, setTgts] = useState({ b2c:1500000, b2b:3500000 })
+  const [targets, setTgts] = useState({ b2c:1500000 })
   const [activeJob, setJob]= useState(null)
   const [pendingJobs, setPending] = useState(0)
   const [pendingJobsList, setPendingJobsList] = useState([])
@@ -43,10 +43,11 @@ export default function Dashboard() {
   const [totalPendingAmount, setTotalPendingAmount] = useState(0)
   const [showPendingModal, setShowPendingModal] = useState(false)
   const [outOfStockItems, setOutOfStockItems] = useState([])
-  const isTech = user.role === 'technician'
+  const isTech = isServiceTeamRole(user.role)
   const isMgr  = user.role === 'manager'
   const canManage = ['admin', 'manager'].includes(user.role)
 
+  useEffect(() => { setInventoryLocation('head_office') }, [setInventoryLocation])
   useEffect(() => { loadAll() }, [user, inventoryLocation])
 
   async function loadPendingCustomers() {
@@ -119,10 +120,9 @@ export default function Dashboard() {
 
   async function loadAll() {
     setDashboardError('')
-    const [s2c, s2b, tgts, vendorProductsResponse, vendorsResponse] = await Promise.all([
+    const [s2c, tgts, vendorProductsResponse, vendorsResponse] = await Promise.all([
       supabase.from('stock').select('id,name,category,qty,min_qty,selling_price,branch').eq('business','b2c').eq('branch', inventoryLocation),
-      supabase.from('stock').select('id,name,category,qty,min_qty,selling_price,branch').eq('business','b2b').eq('branch', inventoryLocation),
-      supabase.from('app_settings').select('key,value').eq('tenant_id', user.tenant_id).in('key',['b2c_monthly_target','b2b_monthly_target']),
+      supabase.from('app_settings').select('key,value').eq('tenant_id', user.tenant_id).in('key',['b2c_monthly_target']),
       canManage
         ? supabase.from('vendor_products').select('id,name,category,stock_quantity,selling_price,is_active,vendor_id').order('name')
         : Promise.resolve({ data: [], error: null }),
@@ -139,11 +139,8 @@ export default function Dashboard() {
         value: items.reduce((a,s)=>a+s.qty*s.selling_price,0),
       }
     }
-    setB2c(calc(s2c)); setB2b(calc(s2b))
-    setInventoryItems([
-      ...(s2c.data || []).map(item => ({ ...item, business: 'b2c' })),
-      ...(s2b.data || []).map(item => ({ ...item, business: 'b2b' })),
-    ])
+    setB2c(calc(s2c))
+    setInventoryItems((s2c.data || []).map(item => ({ ...item, business: 'b2c' })))
     if (vendorProductsResponse.error || vendorsResponse.error) {
       setDashboardError(`Unable to load vendor product inventory: ${vendorProductsResponse.error?.message || vendorsResponse.error?.message}`)
       setVendorProducts([])
@@ -154,12 +151,11 @@ export default function Dashboard() {
     }
     const tgtMap = {}
     ;(tgts.data||[]).forEach(r=>{ tgtMap[r.key]=Number(r.value) })
-    setTgts({ b2c: tgtMap['b2c_monthly_target']||1500000, b2b: tgtMap['b2b_monthly_target']||3500000 })
+    setTgts({ b2c: tgtMap['b2c_monthly_target']||1500000 })
 
     // Fetch out of stock items details
     const { data: outStockB2c } = await supabase.from('stock').select('product_name,qty').eq('business','b2c').eq('branch', inventoryLocation).eq('qty',0)
-    const { data: outStockB2b } = await supabase.from('stock').select('product_name,qty').eq('business','b2b').eq('branch', inventoryLocation).eq('qty',0)
-    const allOutStock = [...(outStockB2c || []), ...(outStockB2b || [])].slice(0, 5)
+    const allOutStock = (outStockB2c || []).slice(0, 5)
     setOutOfStockItems(allOutStock)
 
     if (canManage) {
@@ -343,9 +339,8 @@ export default function Dashboard() {
 
       {/* Inventory stat cards */}
       {!isTech && (
-        <div className={`mb-4 grid grid-cols-1 gap-2 sm:gap-4 ${canManage ? 'md:grid-cols-3' : 'md:grid-cols-2'}`}>
+        <div className={`mb-4 grid grid-cols-1 gap-2 sm:gap-4 ${canManage ? 'md:grid-cols-2' : 'md:grid-cols-1'}`}>
           <StatCard title="B2C Service Stock" stats={b2cStats} target={targets.b2c} business="b2c"/>
-          <StatCard title="B2B Service Stock" stats={b2bStats} target={targets.b2b} business="b2b"/>
           {canManage && <div className="card border-l-4 border-teal-400">
             <div className="mb-3 flex items-center justify-between">
               <span className="font-medium text-sm">Vendor Product Catalog</span>
@@ -365,7 +360,7 @@ export default function Dashboard() {
                 <div className="text-xs text-gray-400">Out of stock</div>
               </div>
             </div>
-            <div className="text-xs text-gray-500">Vendor catalog inventory is shown separately from B2C/B2B service stock.</div>
+            <div className="text-xs text-gray-500">Vendor catalog inventory is shown separately from B2C service stock.</div>
           </div>}
         </div>
       )}
@@ -513,11 +508,11 @@ export default function Dashboard() {
       )}
 
       {/* Low stock alert */}
-      {!isTech && (b2cStats.out>0||b2bStats.out>0) && (
+      {!isTech && b2cStats.out>0 && (
         <div className="bg-red-50 border border-red-200 rounded-xl p-4 mt-3">
           <div className="flex items-center justify-between mb-3">
             <div>
-              <div className="font-medium text-red-900">{b2cStats.out + b2bStats.out} item{(b2cStats.out+b2bStats.out)>1?'s':''} out of stock</div>
+              <div className="font-medium text-red-900">{b2cStats.out} item{b2cStats.out>1?'s':''} out of stock</div>
               <div className="text-xs text-red-700 mt-1">Requires restocking</div>
             </div>
             <button className="btn btn-sm border-red-300 text-red-600" onClick={()=>navigate('/inventory')}>View inventory →</button>
@@ -531,7 +526,7 @@ export default function Dashboard() {
                   <span className="text-red-600 font-medium">0 qty</span>
                 </div>
               ))}
-              {b2cStats.out + b2bStats.out > 5 && <div className="text-xs text-center text-red-600 pt-1 font-medium">+{b2cStats.out + b2bStats.out - 5} more</div>}
+              {b2cStats.out > 5 && <div className="text-xs text-center text-red-600 pt-1 font-medium">+{b2cStats.out - 5} more</div>}
             </div>
           )}
         </div>

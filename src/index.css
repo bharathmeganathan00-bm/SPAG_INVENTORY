@@ -27,6 +27,7 @@
   .role-admin    { @apply bg-red-50 text-red-800; }
   .role-manager  { @apply bg-purple-50 text-purple-800; }
   .role-technician { @apply bg-amber-50 text-amber-800; }
+  .role-staff      { @apply bg-amber-50 text-amber-800; }
   .th            { @apply text-left px-3 py-2 text-xs font-semibold uppercase tracking-wide text-gray-500 bg-gray-50 border-b border-gray-200 whitespace-nowrap; }
   .td            { @apply px-3 py-2 border-b border-gray-100 text-xs; }
   .page-title    { @apply text-base font-semibold text-slate-800 mb-4; }

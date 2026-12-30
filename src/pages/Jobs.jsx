@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
+import { isServiceTeamRole, SERVICE_TEAM_ROLES } from '../lib/roles'
 import { fmt12, logAction, SERVICE_TYPES } from '../lib/utils'
 import Modal, { ModalFooter } from '../components/Modal'
 
@@ -13,7 +14,7 @@ export default function Jobs() {
   const [activeTab, setActiveTab] = useState('active')
   const [detailModal, setDetail] = useState(null)
   const [search, setSearch] = useState('')
-  const isTech = user.role === 'technician'
+  const isTech = isServiceTeamRole(user.role)
   const canCreate = !isTech
 
   const blank = { customer_id:'', customer_name:'', customer_location:'', assigned_to:'',
@@ -38,7 +39,7 @@ export default function Jobs() {
       : supabase.from('jobs').select('*').order('created_at',{ascending:false})
     const [j, u, c] = await Promise.all([
       jQ,
-      supabase.from('app_users').select('id,name').eq('role','technician').eq('status','active'),
+      supabase.from('app_users').select('id,name').in('role', SERVICE_TEAM_ROLES).eq('status','active'),
       supabase.from('customers').select('id,name,mobile,address,area').order('name'),
     ])
     setJobs(j.data||[])

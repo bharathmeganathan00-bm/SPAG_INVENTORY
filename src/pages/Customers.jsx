@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
 import { useBusiness } from '../context/BusinessContext'
+import { isServiceTeamRole } from '../lib/roles'
 import { fmt12, fmtD, fmtM, logAction } from '../lib/utils'
 import Modal, { ModalFooter } from '../components/Modal'
 import { buildInvoiceHTML, ensureInvoiceNo, computeEmiDues, fetchInvoicePayments, buildPaymentBreakdown, resolveCabinetName } from '../lib/invoice'
@@ -55,8 +56,8 @@ export default function Customers() {
   const [searchParams, setSearchParams] = useSearchParams()
   const openedCustomerId = useRef(null)
   const { business, inventoryLocation, setInventoryLocation } = useBusiness()
-  const [activeTab, setActiveTab] = useState(business)
-  const [branchFilter, setBranchFilter] = useState('all') // 'head_office', 'branch_1', or 'all'
+  const [activeTab, setActiveTab] = useState('b2c')
+  const [branchFilter, setBranchFilter] = useState('all') // 'head_office' or 'all'
   const [customers, setCustomers] = useState([])
   const [vendorSales, setVendorSales] = useState([])
   const [vendorSalesError, setVendorSalesError] = useState('')
@@ -86,18 +87,18 @@ export default function Customers() {
   const [categorySearch, setCategorySearch] = useState('')
   const [selectedSpares, setSelectedSpares] = useState([])
   const [serviceSparesSelection, setServiceSparesSelection] = useState([]) // For service call spare selection
-  const [form, setForm]           = useState({ name:'', mobile:'', address:'', area:'', customer_id:'', business_type:'b2c', source:'offline', since: new Date().toISOString().split('T')[0], mention:'', gst_number:'', total_amount:'', initial_amount:'', pending_amount:'', purifier_model_id:'', type:'installation', branch: branchFilter === 'all' ? 'branch_1' : branchFilter })
+  const [form, setForm]           = useState({ name:'', mobile:'', address:'', area:'', customer_id:'', business_type:'b2c', source:'offline', since: new Date().toISOString().split('T')[0], mention:'', gst_number:'', total_amount:'', initial_amount:'', pending_amount:'', purifier_model_id:'', type:'installation', branch: branchFilter === 'all' ? 'head_office' : branchFilter })
   const [filterType, setFilterType] = useState('all')
   
   const canEdit     = user.role === 'admin' || user.role === 'manager'
-  const canSeeNotes = user.role !== 'technician'
+  const canSeeNotes = !isServiceTeamRole(user.role)
 
   useEffect(() => { load() }, [activeTab, branchFilter])
 
   // Reset form business_type and branch when switching tabs or branches
   useEffect(() => {
     if (!addModal) {
-      setForm(f => ({ ...f, business_type: activeTab, branch: branchFilter === 'all' ? 'branch_1' : branchFilter }))
+      setForm(f => ({ ...f, business_type: activeTab, branch: branchFilter === 'all' ? 'head_office' : branchFilter }))
     }
   }, [activeTab, branchFilter, addModal])
 
@@ -108,14 +109,14 @@ export default function Customers() {
     const { data: allModelsData } = await supabase.from('stock').select('*').order('branch').order('category')
     
     // Also keep branch-specific models for spares display
-    const { data: modelsData } = await supabase.from('stock').select('*').eq('branch', branchFilter === 'all' ? 'branch_1' : branchFilter).order('category')
+    const { data: modelsData } = await supabase.from('stock').select('*').eq('branch', branchFilter === 'all' ? 'head_office' : branchFilter).order('category')
     setSpareItems(modelsData || [])
 
-    // Fetch inventory from both head office and branch for the modal display
-    const { data: allStockData } = await supabase.from('stock').select('*').eq('business', activeTab).order('branch').order('category')
+    // Fetch Head Office inventory for the customer spare selection
+    const { data: allStockData } = await supabase.from('stock').select('*').eq('business', activeTab).eq('branch', 'head_office').order('category')
     const stockWithLocation = (allStockData || []).map(item => ({
       ...item,
-      locationLabel: item.branch === 'head_office' ? '📦 Head Office' : '🏢 Branch 1'
+      locationLabel: '📦 Head Office'
     }))
     setAllLocationsStock(stockWithLocation)
 
@@ -251,7 +252,7 @@ export default function Customers() {
               business_type: sale.business_type,
               source: 'offline',
               type: 'sale',
-              branch: 'branch_1',
+              branch: 'head_office',
               since: sale.created_at?.slice(0, 10) || null,
               created_at: sale.created_at,
               status: 'pending',
@@ -347,9 +348,9 @@ export default function Customers() {
     if (filterSource !== 'all') setFilterSource('all')
     if (filterType !== 'all') setFilterType('all')
     if (search) setSearch('')
-    const hasValidBusinessType = requestedBusinessType === 'b2c' || requestedBusinessType === 'b2b'
+    const hasValidBusinessType = requestedBusinessType === 'b2c'
     if ((hasValidBusinessType && requestedBusinessType !== activeTab) || branchFilter !== 'all') {
-      if (hasValidBusinessType && requestedBusinessType !== activeTab) setActiveTab(requestedBusinessType)
+      if (activeTab !== 'b2c') setActiveTab('b2c')
       if (branchFilter !== 'all') setBranchFilter('all')
       return
     }
@@ -521,7 +522,7 @@ export default function Customers() {
               }
               
               // Log action
-              await logAction(user, 'stock', `Reduced ${reduceBy} units of ${spare.name} for customer "${form.name}" [${activeTab.toUpperCase()}] [${form.branch === 'head_office' ? 'Head Office' : 'Branch 1'}]`, form.branch || inventoryLocation)
+              await logAction(user, 'stock', `Reduced ${reduceBy} units of ${spare.name} for customer "${form.name}" [${activeTab.toUpperCase()}] [Head Office]`, form.branch || inventoryLocation)
             }
           } catch (err) {
             console.warn(`Error processing spare ${spare.name}:`, err.message)
@@ -540,7 +541,7 @@ export default function Customers() {
       setSelectedCategory('')
       setCategorySearch('')
       setSelectedSpares([])
-      setForm({ name:'', mobile:'', address:'', area:'', customer_id:'', business_type:activeTab, source:'offline', since: new Date().toISOString().split('T')[0], mention:'', gst_number:'', total_amount:'', initial_amount:'', pending_amount:'', type:'installation', branch: branchFilter === 'all' ? 'branch_1' : branchFilter })
+      setForm({ name:'', mobile:'', address:'', area:'', customer_id:'', business_type:activeTab, source:'offline', since: new Date().toISOString().split('T')[0], mention:'', gst_number:'', total_amount:'', initial_amount:'', pending_amount:'', type:'installation', branch: branchFilter === 'all' ? 'head_office' : branchFilter })
       alert(serviceBalanceError
         ? `Customer "${form.name}" was added, but its EMI balance could not be saved: ${serviceBalanceError.message}`
         : `Customer "${form.name}" added successfully!`)
@@ -1134,37 +1135,11 @@ export default function Customers() {
               className={`px-4 py-1.5 font-medium transition-colors ${branchFilter==='head_office'?'bg-purple-500 text-white':'bg-white text-gray-500 hover:bg-gray-50'}`}>
               📦 Head Office
             </button>
-            <button onClick={()=>setBranchFilter('branch_1')}
-              className={`px-4 py-1.5 font-medium transition-colors ${branchFilter==='branch_1'?'bg-green-500 text-white':'bg-white text-gray-500 hover:bg-gray-50'}`}>
-              🏢 Branch 1
-            </button>
-          </div>
-          <div className="flex gap-2 bg-gray-100 p-1 rounded-lg">
-            <button
-              onClick={() => setActiveTab('b2c')}
-              className={`px-4 py-2 rounded-md font-medium transition ${
-                activeTab === 'b2c'
-                  ? 'bg-brand text-white'
-                  : 'text-gray-600 hover:bg-gray-200'
-              }`}
-            >
-              B2C
-            </button>
-            <button
-              onClick={() => setActiveTab('b2b')}
-              className={`px-4 py-2 rounded-md font-medium transition ${
-                activeTab === 'b2b'
-                  ? 'bg-brand text-white'
-                  : 'text-gray-600 hover:bg-gray-200'
-              }`}
-            >
-              B2B
-            </button>
           </div>
         </div>
         <div className="flex gap-2">
           <input className="input w-44" placeholder="Search name / mobile / ID..." value={search} onChange={e=>setSearch(e.target.value)} />
-          {canEdit && <button className="btn-primary btn-sm rounded-lg" onClick={()=>{setFormType('installation'); setForm({ name:'', mobile:'', address:'', area:'', customer_id:'', business_type:activeTab, source:'offline', since: new Date().toISOString().split('T')[0], mention:'', total_amount:'', initial_amount:'', pending_amount:'', purifier_model_id:'', type:'installation', branch: branchFilter === 'all' ? 'branch_1' : branchFilter }); setSelectedCategory(''); setCategorySearch(''); setSelectedSpares([]); setAddModal(true)}}>+ Add customer</button>}
+          {canEdit && <button className="btn-primary btn-sm rounded-lg" onClick={()=>{setFormType('installation'); setForm({ name:'', mobile:'', address:'', area:'', customer_id:'', business_type:activeTab, source:'offline', since: new Date().toISOString().split('T')[0], mention:'', total_amount:'', initial_amount:'', pending_amount:'', purifier_model_id:'', type:'installation', branch: branchFilter === 'all' ? 'head_office' : branchFilter }); setSelectedCategory(''); setCategorySearch(''); setSelectedSpares([]); setAddModal(true)}}>+ Add customer</button>}
         </div>
       </div>
 
@@ -1682,7 +1657,7 @@ export default function Customers() {
                               {categoryItems.map((item) => {
                                 const existing = selectedSpares.find(s => s.id === item.id);
                                 const selectedQty = existing ? existing.qty : 0;
-                                const locationLabel = item.branch === 'head_office' ? '📦 HEAD' : '🏢 BR1';
+                                const locationLabel = '📦 HEAD';
                                 
                                 const outOfStock = (Number(item.qty) || 0) <= 0;
                                 return (
@@ -1793,10 +1768,7 @@ export default function Customers() {
 
             <div>
               <label className="label">Business Type</label>
-              <div className="flex gap-2">
-                <button onClick={()=>setForm(f=>({...f,business_type:'b2c'}))} className={`px-4 py-2 rounded-lg border text-sm ${form.business_type==='b2c'?'bg-brand text-white border-brand':'bg-white text-gray-600 border-gray-200'}`}>B2C</button>
-                <button onClick={()=>setForm(f=>({...f,business_type:'b2b'}))} className={`px-4 py-2 rounded-lg border text-sm ${form.business_type==='b2b'?'bg-brand text-white border-brand':'bg-white text-gray-600 border-gray-200'}`}>B2B</button>
-              </div>
+              <div className="inline-block rounded-lg border border-blue-200 bg-blue-50 px-4 py-2 text-sm font-medium text-blue-700">B2C</div>
             </div>
 
             <div>
@@ -1804,9 +1776,6 @@ export default function Customers() {
               <div className="flex gap-2">
                 <button onClick={()=>setForm(f=>({...f,branch:'head_office'}))} className={`flex-1 px-4 py-2 rounded-lg border text-sm font-medium ${form.branch==='head_office'?'bg-purple-500 text-white border-purple-500':'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'}`}>
                   📦 Head Office
-                </button>
-                <button onClick={()=>setForm(f=>({...f,branch:'branch_1'}))} className={`flex-1 px-4 py-2 rounded-lg border text-sm font-medium ${form.branch==='branch_1'?'bg-green-500 text-white border-green-500':'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'}`}>
-                  🏢 Branch 1
                 </button>
               </div>
             </div>
@@ -1861,10 +1830,7 @@ export default function Customers() {
             )}
             <div className="col-span-2">
               <label className="label">Business Type</label>
-              <div className="flex gap-2">
-                <button onClick={()=>setEditModal(m=>({...m,business_type:'b2c'}))} className={`px-4 py-2 rounded-lg border text-sm ${editModal.business_type==='b2c'?'bg-brand text-white border-brand':'bg-white text-gray-600 border-gray-200'}`}>B2C</button>
-                <button onClick={()=>setEditModal(m=>({...m,business_type:'b2b'}))} className={`px-4 py-2 rounded-lg border text-sm ${editModal.business_type==='b2b'?'bg-brand text-white border-brand':'bg-white text-gray-600 border-gray-200'}`}>B2B</button>
-              </div>
+              <div className="inline-block rounded-lg border border-blue-200 bg-blue-50 px-4 py-2 text-sm font-medium text-blue-700">B2C</div>
             </div>
             <div className="col-span-2">
               <label className="label">Customer Type</label>
@@ -2144,7 +2110,7 @@ export default function Customers() {
                                     id: spare?.id || spareName, 
                                     name: spareName, 
                                     qty: parseInt(match[2]),
-                                    branch: spare?.branch || 'branch_1'
+                                    branch: spare?.branch || 'head_office'
                                   };
                                 }
                                 return null;
@@ -2346,7 +2312,7 @@ export default function Customers() {
                         <tbody>
                           {categoryItems.map(item => {
                             const selectedQty = serviceSparesSelection.find(s=>s.id===item.id)?.qty || 0;
-                            const locationLabel = item.branch === 'head_office' ? '📦 Head Office' : '🏢 Branch 1';
+                            const locationLabel = '📦 Head Office';
                             return (
                               <tr key={item.id} className="border-b hover:bg-gray-50">
                                 <td className="px-3 py-2 font-medium text-gray-800">{item.name}</td>
@@ -2405,7 +2371,7 @@ export default function Customers() {
                 <div className="text-xs font-bold text-gray-700 mb-2">✓ Selected Spares ({serviceSparesSelection.length}):</div>
                 <div className="space-y-1 max-h-48 overflow-y-auto">
                   {serviceSparesSelection.map((spare, idx) => {
-                    const branchLabel = spare.branch === 'head_office' ? '📦 Head Office' : '🏢 Branch 1';
+                    const branchLabel = '📦 Head Office';
                     return (
                       <div key={idx} className="flex justify-between items-center text-sm px-2 py-1.5 bg-blue-50 rounded border border-blue-200">
                         <div className="flex-1">

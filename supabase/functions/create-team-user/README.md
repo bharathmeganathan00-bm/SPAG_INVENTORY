@@ -3,12 +3,13 @@
 This Edge Function lets an active admin or manager create an email and/or
 phone/password account from the Team accounts page. Supabase Auth stores the
 password (minimum 6 characters); the function creates and activates the matching `app_users` profile.
-Managers can create admin, manager, and technician accounts.
+Managers can create admin, manager, technician, and staff accounts. Staff have the same workspace permissions as technicians.
 
 ## Database prerequisites
 
 In the same Supabase project as the app, run
 `supabase/SPAG_GLOBAL_COMPLETE_SETUP.sql` once in the SQL Editor.
+Apply the [Staff role migration](../../migrations/20261230120000_staff_role.sql) before creating staff accounts.
 
 ## Deploy
 

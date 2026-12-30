@@ -3,22 +3,24 @@ import { useAuth } from '../context/AuthContext'
 import { useBusiness } from '../context/BusinessContext'
 import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
+import { SERVICE_TEAM_ROLES } from '../lib/roles'
 
+const WORKSPACE_ROLES = ['admin', 'manager', ...SERVICE_TEAM_ROLES]
 const NAV = [
-  { to:'/',            label:'Overview',    icon:'▦', roles:['admin','manager','technician'] },
+  { to:'/',            label:'Overview',    icon:'▦', roles:WORKSPACE_ROLES },
   { to:'/sales',       label:'Sales',        icon:'◈', roles:['admin','manager'] },
   { to:'/vendors',     label:'Vendors',      icon:'▤', roles:['admin','manager'] },
   { to:'/vendor-products', label:'Vendor products', icon:'▣', roles:['admin','manager'] },
   { to:'/inventory',   label:'Service Stock',icon:'◧', roles:['admin','manager'] },
-  { to:'/customers',   label:'Customers',    icon:'👥', roles:['admin','manager','technician'] },
+  { to:'/customers',   label:'Customers',    icon:'👥', roles:WORKSPACE_ROLES },
   { to:'/enquiry',     label:'Enquiries',    icon:'⌕', roles:['admin','manager'] },
-  { to:'/next-service',label:'Next Service', icon:'◷', roles:['admin','manager','technician'] },
-  { to:'/jobs',        label:'Service jobs', icon:'⌁', roles:['admin','manager','technician'] },
-  { to:'/tracker',     label:'Tech Tracker', icon:'◉', roles:['admin','manager','technician'] },
+  { to:'/next-service',label:'Next Service', icon:'◷', roles:WORKSPACE_ROLES },
+  { to:'/jobs',        label:'Service jobs', icon:'⌁', roles:WORKSPACE_ROLES },
+  { to:'/tracker',     label:'Tech Tracker', icon:'◉', roles:WORKSPACE_ROLES },
   { to:'/emi',         label:'EMI',          icon:'💳', roles:['admin','manager'] },
   { to:'/analytics',   label:'Analytics',    icon:'◉', roles:['manager'] },
-  { to:'/attendance',  label:'Attendance', icon:'◷', roles:['admin','manager','technician'] },
-  { to:'/leave-permission', label:'Leave & permission', icon:'▤', roles:['admin','manager','technician'] },
+  { to:'/attendance',  label:'Attendance', icon:'◷', roles:WORKSPACE_ROLES },
+  { to:'/leave-permission', label:'Leave & permission', icon:'▤', roles:WORKSPACE_ROLES },
   { to:'/attendance-tracker',label:'Attendance reports',icon:'📈', roles:['admin','manager'] },
   { to:'/jobhistory',  label:'Job History',  icon:'📋', roles:['admin','manager'] },
   { to:'/jobreports',  label:'Job Reports',  icon:'📊', roles:['admin','manager'] },
@@ -30,7 +32,7 @@ const NAV = [
   { to:'/owner-settings', label:'Platform settings', icon:'⚙', platformOnly:true },
 ]
 
-// Pages where the B2C/B2B mode is irrelevant — hide the top-right business badge there.
+// Pages where a business badge is irrelevant.
 const HIDE_BUSINESS_BADGE = new Set([
   '/leave-permission', '/enquiry', '/jobs', '/tracker', '/settings', '/tenant-control', '/tenant-activity', '/owner-settings',
 ])
@@ -42,7 +44,7 @@ const displayTenantName = name =>
 
 export default function Layout() {
   const { user, logout } = useAuth()
-  const { business, toggle } = useBusiness()
+  const { business } = useBusiness()
   const navigate = useNavigate()
   const { pathname } = useLocation()
   const [anaShared, setAnaShared] = useState(false)
@@ -192,25 +194,6 @@ export default function Layout() {
         </div>
       </div>
 
-      {!user.platformOwner && (
-        <div className="px-4 py-4 border-b border-gray-100">
-          <div className="mb-2 text-[10px] font-bold uppercase tracking-[0.16em] text-gray-400">Business</div>
-          <div className="flex rounded-lg overflow-hidden border border-gray-200 text-xs">
-            <button onClick={()=>!isB2C&&toggle()}
-              className={`flex-1 py-1.5 font-medium transition-colors ${isB2C?'bg-blue-500 text-white':'bg-white text-gray-500 hover:bg-gray-50'}`}>
-              B2C
-            </button>
-            <button onClick={()=>isB2C&&toggle()}
-              className={`flex-1 py-1.5 font-medium transition-colors ${!isB2C?'bg-emerald-500 text-white':'bg-white text-gray-500 hover:bg-gray-50'}`}>
-              B2B
-            </button>
-          </div>
-          <div className={`text-xs mt-1 text-center font-medium ${isB2C?'text-blue-600':'text-emerald-600'}`}>
-            {isB2C ? 'RO Spare Parts' : 'Commercial Products'}
-          </div>
-        </div>
-      )}
-
       <nav className="flex-1 py-2 overflow-y-auto">
         <div className="px-5 pt-3 pb-2 text-[10px] font-bold uppercase tracking-[0.16em] text-gray-400">Workspace</div>
         {visible.map(item => (
@@ -268,7 +251,7 @@ export default function Layout() {
           <button onClick={() => setMobileOpen(true)} className="text-gray-600 text-xl">☰</button>
           <span className="font-semibold text-sm text-slate-800 truncate">{portalBrandName}</span>
           {!HIDE_BUSINESS_BADGE.has(pathname) && (
-            <span className={`badge ${isB2C?'badge-b2c':'badge-b2b'} ml-auto`}>{isB2C?'B2C':'B2B'}</span>
+            <span className="badge badge-b2c ml-auto">B2C</span>
           )}
         </div>
         <header className="hidden md:flex h-[68px] items-center justify-between border-b border-gray-200 bg-white px-8">

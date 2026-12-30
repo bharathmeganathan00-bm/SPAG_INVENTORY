@@ -4,7 +4,7 @@ import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
 import { useBusiness } from '../context/BusinessContext'
 import { fmt12 } from '../lib/utils'
-import { getVendorProductCategoryGroups } from '../lib/vendorProductCategories'
+import { findVendorProductCategoryGroup, getVendorProductCategoryGroups } from '../lib/vendorProductCategories'
 import Modal, { ModalFooter } from '../components/Modal'
 import Toast from '../components/Toast'
 
@@ -30,6 +30,57 @@ const addMonthsToDate = (value, months) => {
   return `${target.getFullYear()}-${String(target.getMonth() + 1).padStart(2, '0')}-${String(target.getDate()).padStart(2, '0')}`
 }
 const EMI_INSTALLMENT_COUNT = 4
+const paymentMethods = [
+  ['cash', 'Cash'],
+  ['bank_transfer', 'Bank transfer'],
+  ['upi', 'UPI'],
+  ['cheque', 'Cheque'],
+]
+const paymentMethodLabel = method => paymentMethods.find(([value]) => value === method)?.[1] || method
+const paymentDefaults = () => ({ amount: '', payment_method: 'cash', payment_date: todayDate() })
+const newSaleForm = () => ({
+  customer_name: '', customer_mobile: '',
+  first_payment: paymentDefaults(), second_payment: paymentDefaults(),
+})
+const toPaise = value => Math.round(Number(value) * 100)
+const isMoney = value => Number.isFinite(Number(value)) && Number(value) === toPaise(value) / 100
+
+function saleItemError(item, product) {
+  if (!product) return 'This product is no longer available.'
+  if (!Number.isInteger(Number(item.quantity)) || item.quantity < 1 || item.quantity > product.stock_quantity) {
+    return `Enter a quantity between 1 and ${product.stock_quantity}.`
+  }
+  if (item.selling_price === '' || !isMoney(item.selling_price) || Number(item.selling_price) < Number(product.min_selling_price)) {
+    return `Enter a unit price of at least ${currency(product.min_selling_price)}.`
+  }
+  return ''
+}
+
+function SalePaymentFields({ title, payment, onChange }) {
+  const hasPayment = Number(payment.amount) > 0
+  return (
+    <fieldset className="min-w-0 rounded-lg border border-gray-200 px-3 pb-3">
+      <legend className="px-1 text-sm font-medium text-slate-700">{title}</legend>
+      <div className="space-y-2">
+        <label className="block">
+          <span className="label">Amount paid</span>
+          <input type="number" min="0" step="0.01" className="input" value={payment.amount} onChange={event => onChange('amount', event.target.value)} />
+        </label>
+        <label className="block">
+          <span className="label">Payment method</span>
+          <select className="input" value={payment.payment_method} onChange={event => onChange('payment_method', event.target.value)}>
+            {paymentMethods.map(([value, name]) => <option key={value} value={value}>{name}</option>)}
+          </select>
+        </label>
+        <label className="block">
+          <span className="label">Payment date</span>
+          <input required={hasPayment} type="date" className="input" value={payment.payment_date} onChange={event => onChange('payment_date', event.target.value)} />
+        </label>
+      </div>
+    </fieldset>
+  )
+}
+
 const createRequestKey = () => globalThis.crypto?.randomUUID?.()
   || 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, character => {
     const random = Math.random() * 16 | 0
@@ -67,16 +118,14 @@ export default function Sales() {
   const navigate = useNavigate()
   const [vendors, setVendors] = useState([])
   const [products, setProducts] = useState([])
-  const [purifierModels, setPurifierModels] = useState([])
   const [sales, setSales] = useState([])
   const [expandedSaleId, setExpandedSaleId] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [saleModal, setSaleModal] = useState(false)
   const [saleProductGroup, setSaleProductGroup] = useState('')
-  const [saleProductCategory, setSaleProductCategory] = useState('')
-  const [salePurifierModelId, setSalePurifierModelId] = useState('')
-  const [saleProductSearch, setSaleProductSearch] = useState('')
+  const [saleProductId, setSaleProductId] = useState('')
+  const [saleItems, setSaleItems] = useState([])
   const [savingSale, setSavingSale] = useState(false)
   const saleSubmitting = useRef(false)
   const [billSale, setBillSale] = useState(null)
@@ -85,11 +134,7 @@ export default function Sales() {
   const [editModal, setEditModal] = useState(null)
   const [editForm, setEditForm] = useState(null)
   const [savingEdit, setSavingEdit] = useState(false)
-  const [saleForm, setSaleForm] = useState({
-    customer_name: '', customer_mobile: '', product_id: '', quantity: 1, selling_price: '',
-    payment_plan: 'full', payment_method: 'cash', payment_date: todayDate(),
-    initial_payment: 0,
-  })
+  const [saleForm, setSaleForm] = useState(newSaleForm)
   const [paymentModal, setPaymentModal] = useState(null)
   const [selectedSchedule, setSelectedSchedule] = useState(null)
   const [paymentForm, setPaymentForm] = useState({ amount: '', payment_method: 'cash', payment_date: todayDate(), reference: '', notes: '' })
@@ -108,14 +153,13 @@ export default function Sales() {
     setLoading(true)
     setError('')
     try {
-      const [vendorRows, productRows, saleRows, itemRows, scheduleRows, transactionRows, purifierModelRows] = await Promise.all([
+      const [vendorRows, productRows, saleRows, itemRows, scheduleRows, transactionRows] = await Promise.all([
         fetchAll(supabase.from('vendors').select('id,name').order('name')),
         fetchAll(supabase.from('vendor_products').select('*').eq('is_active', true).order('name')),
         fetchAll(supabase.from('sales').select('*').order('created_at', { ascending: false })),
         fetchAll(supabase.from('sale_items').select('*').order('created_at', { ascending: false })),
         fetchAll(supabase.from('customer_sale_payment_schedules').select('*').order('due_date')),
         fetchAll(supabase.from('customer_sale_payment_transactions').select('*').order('payment_date', { ascending: false })),
-        fetchAll(supabase.from('products').select('id,name,model').eq('category', 'Purifier').order('name')),
       ])
       const itemsBySale = new Map()
       itemRows.forEach(item => {
@@ -154,14 +198,12 @@ export default function Sales() {
       })
       setVendors(vendorRows)
       setProducts(productRows)
-      setPurifierModels(purifierModelRows)
       setSales(mappedSales)
       return mappedSales
     } catch (loadError) {
       setError(`Unable to load sales data: ${loadError.message}`)
       setVendors([])
       setProducts([])
-      setPurifierModels([])
       setSales([])
       return []
     } finally {
@@ -172,21 +214,23 @@ export default function Sales() {
   useEffect(() => { void load() }, [])
 
   const vendorNames = new Map(vendors.map(vendor => [vendor.id, vendor.name]))
-  const selectedProduct = products.find(product => product.id === saleForm.product_id)
-  const sellingPrice = Number(saleForm.selling_price)
-  const quantity = Number(saleForm.quantity)
-  const priceInvalid = selectedProduct && (saleForm.selling_price === '' || !Number.isFinite(sellingPrice)
-    || sellingPrice < Number(selectedProduct.min_selling_price))
-  const stockInvalid = selectedProduct && (!Number.isInteger(quantity) || quantity < 1 || quantity > selectedProduct.stock_quantity)
-  const total = Number.isFinite(sellingPrice) && Number.isFinite(quantity)
-    ? Math.round(sellingPrice * quantity * 100) / 100
-    : 0
-  const initialPayment = Number(saleForm.initial_payment)
-  const remainingInstallments = EMI_INSTALLMENT_COUNT - (initialPayment > 0 ? 1 : 0)
-  const emiInvalid = saleForm.payment_plan === 'emi' && (
-    !Number.isFinite(initialPayment) || initialPayment < 0 || initialPayment >= total
-    || (initialPayment > 0 && !saleForm.payment_date)
-  )
+  const productsById = new Map(products.map(product => [product.id, product]))
+  const totalPaise = saleItems.reduce((sum, item) => sum + toPaise(item.selling_price) * Number(item.quantity), 0)
+  const total = totalPaise / 100
+  const payments = [saleForm.first_payment, saleForm.second_payment]
+  const paidPaise = payments.reduce((sum, payment) => sum + toPaise(payment.amount), 0)
+  const balancePaise = totalPaise - paidPaise
+  const latestPaymentDate = payments
+    .filter(payment => Number(payment.amount) > 0)
+    .map(payment => payment.payment_date)
+    .sort().at(-1)
+  const remainingInstallments = Math.min(balancePaise, EMI_INSTALLMENT_COUNT - (paidPaise > 0 ? 1 : 0))
+  const paymentError = payments.some(payment => !isMoney(payment.amount) || Number(payment.amount) < 0)
+    ? 'Enter payment amounts with up to two decimal places.'
+    : paidPaise > totalPaise
+      ? 'The combined payments cannot exceed the sale total.'
+      : ''
+  const cartInvalid = saleItems.some(item => saleItemError(item, productsById.get(item.product_id)))
 
   const completedSales = sales.filter(sale => sale.status === 'completed')
   const today = dateInIndia(new Date())
@@ -214,70 +258,75 @@ export default function Sales() {
       && Boolean(item)
   }), [sales, fromDate, toDate, productFilter, vendorFilter, search])
 
-  const saleProductCategoryGroups = useMemo(() => getVendorProductCategoryGroups(products), [products])
+  const saleProductCategoryGroups = useMemo(() => {
+    const groups = getVendorProductCategoryGroups(products).map(group => ({ ...group, products: [] }))
+    products.forEach(product => {
+      findVendorProductCategoryGroup(groups, product.category)?.products.push(product)
+    })
+    return groups
+  }, [products])
   const saleProductGroupDetails = saleProductCategoryGroups.find(group => group.name === saleProductGroup)
-  const salePurifierModel = purifierModels.find(model => model.id === salePurifierModelId)
-  const productsForSaleSelection = products.filter(product => {
-    if (saleProductCategory) return product.category === saleProductCategory
-    if (!salePurifierModel) return false
-    return product.category === 'Combo Set'
-      && (product.name === salePurifierModel.name || product.name === salePurifierModel.model)
-  }).filter(product => !saleProductSearch.trim()
-    || `${product.name} ${product.category} ${vendorNames.get(product.vendor_id) || ''}`
-      .toLowerCase().includes(saleProductSearch.trim().toLowerCase()))
+  const categoryProducts = saleProductGroupDetails?.products || []
+  const selectedSaleProduct = categoryProducts.find(product => product.id === saleProductId)
+  const addedProductIds = new Set(saleItems.map(item => item.product_id))
+  const canAddSaleProduct = selectedSaleProduct && Number(selectedSaleProduct.stock_quantity) > 0
+    && !addedProductIds.has(selectedSaleProduct.id)
 
-  function chooseProduct(productId) {
-    const product = products.find(row => row.id === productId)
-    setSaleForm(form => ({
-      ...form,
-      product_id: productId,
-      selling_price: product ? String(product.min_selling_price) : '',
-    }))
+  function addSaleProduct() {
+    if (!canAddSaleProduct) return
+    setSaleItems(items => [...items, {
+      product_id: selectedSaleProduct.id,
+      quantity: 1,
+      selling_price: selectedSaleProduct.min_selling_price,
+    }])
+    setSaleProductId('')
+  }
+
+  function updateSaleItem(productId, field, value) {
+    setSaleItems(items => items.map(item => item.product_id === productId ? { ...item, [field]: value } : item))
+  }
+
+  function updateSalePayment(plan, field, value) {
+    setSaleForm(form => ({ ...form, [plan]: { ...form[plan], [field]: value } }))
+  }
+
+  function chooseSaleCategory(groupName) {
+    setSaleProductGroup(groupName)
+    setSaleProductId('')
   }
 
   function openSaleModal() {
-    setSaleProductGroup('')
-    setSaleProductCategory('')
-    setSalePurifierModelId('')
-    setSaleProductSearch('')
+    chooseSaleCategory('')
+    setSaleItems([])
+    setSaleForm(newSaleForm())
     setSaleModal(true)
   }
 
   function closeSaleModal() {
     setSaleModal(false)
-    setSaleProductGroup('')
-    setSaleProductCategory('')
-    setSalePurifierModelId('')
-    setSaleProductSearch('')
   }
 
   async function completeSale(event) {
     event.preventDefault()
     if (saleSubmitting.current) return
-    if (!selectedProduct) return setToast({ message: 'Select an available vendor product.', type: 'warning' })
-    if (priceInvalid) return setToast({
-      message: `Sale price cannot be below the minimum of ${currency(selectedProduct.min_selling_price)}.`,
-      type: 'warning',
-    })
-    if (stockInvalid) return setToast({ message: `Quantity must be between 1 and ${selectedProduct.stock_quantity} (available stock).`, type: 'warning' })
-    if (saleForm.payment_plan === 'emi' && emiInvalid) return setToast({ message: 'Enter a valid EMI advance, installment count, first due date, and frequency.', type: 'warning' })
+    if (!saleItems.length) return setToast({ message: 'Add at least one product to the sale.', type: 'warning' })
+    if (cartInvalid) return setToast({ message: 'One or more sale items are invalid or exceed available stock.', type: 'warning' })
+    if (paymentError) return setToast({ message: paymentError, type: 'warning' })
     saleSubmitting.current = true
     setSavingSale(true)
-    const { data: saleId, error: saleError } = await supabase.rpc('complete_vendor_sale_with_terms', {
+    const { data: saleId, error: saleError } = await supabase.rpc('complete_vendor_sale_with_payments', {
       p_customer_name: saleForm.customer_name.trim(),
       p_customer_mobile: saleForm.customer_mobile.trim(),
-      p_product_id: selectedProduct.id,
-      p_quantity: quantity,
-      p_selling_price: sellingPrice,
+      p_items: saleItems.map(item => ({
+        product_id: item.product_id,
+        quantity: Number(item.quantity),
+        selling_price: Number(item.selling_price),
+      })),
       p_business_type: business,
-      p_payment_plan: saleForm.payment_plan,
-      p_initial_payment: saleForm.payment_plan === 'full' ? total : initialPayment,
-      p_payment_method: saleForm.payment_method,
-      p_payment_date: saleForm.payment_plan === 'full' || initialPayment > 0 ? saleForm.payment_date || null : null,
-      p_installment_count: saleForm.payment_plan === 'emi' ? EMI_INSTALLMENT_COUNT : null,
-      p_first_due_date: null,
-      p_payment_frequency: saleForm.payment_plan === 'emi' ? 'monthly' : null,
-      p_custom_interval_days: null,
+      p_payments: payments.filter(payment => Number(payment.amount) > 0).map(payment => ({
+        ...payment,
+        amount: Number(payment.amount),
+      })),
     })
     if (saleError) {
       saleSubmitting.current = false
@@ -290,14 +339,9 @@ export default function Sales() {
       return setToast({ message: 'Sale completed, but its bill reference could not be loaded.', type: 'error' })
     }
     closeSaleModal()
-    setSaleForm({
-      customer_name: '', customer_mobile: '', product_id: '', quantity: 1, selling_price: '',
-      payment_plan: 'full', payment_method: 'cash', payment_date: todayDate(),
-      initial_payment: 0,
-    })
     saleSubmitting.current = false
     setSavingSale(false)
-    setToast({ message: 'Sale completed. Stock, customer, and payment records updated.' })
+    setToast({ message: balancePaise > 0 ? 'Sale completed. The balance is in EMI → Product EMI.' : 'Sale completed and payment recorded.' })
     const refreshedSales = await load()
     setBillType('normal')
     setBillSale(refreshedSales.find(sale => sale.id === saleId) || null)
@@ -400,14 +444,20 @@ export default function Sales() {
     const paymentStatus = sale.payment_status === 'refunded'
       ? `Refunded (${currency(sale.refunded_amount)})`
       : sale.payment_status || 'not recorded'
+    const paymentLines = sale.payment_transactions
+      .filter(transaction => transaction.transaction_type === 'payment')
+      .map(transaction => `<div>${escapeHtml(transaction.payment_date)} · ${escapeHtml(paymentMethodLabel(transaction.payment_method))} · ${currency(transaction.amount)}</div>`)
+      .join('')
     const paymentDetails = sale.payment_plan === 'emi'
       ? `<section class="payments"><h3>Customer EMI details</h3>
           <div>${totalLabel}: ${currency(paymentTotal)} | Paid: ${currency(sale.paid_amount)} | Balance: ${currency(Math.max(0, paymentTotal - Number(sale.paid_amount)))}</div>
           <div>Plan: ${Number(sale.installment_count)} installments, ${escapeHtml(sale.payment_frequency)}${sale.payment_frequency === 'custom' ? ` every ${Number(sale.custom_interval_days)} days` : ''} | Payment status: ${escapeHtml(paymentStatus)}</div>
+          ${paymentLines}
           <table><thead><tr><th>Due</th><th>Date</th><th class="number">Amount</th><th class="number">Paid</th><th>Status</th></tr></thead><tbody>${scheduleRows}</tbody></table>
         </section>`
       : `<section class="payments"><h3>Payment details</h3><div>${sale.payment_plan === 'full' ? 'Full payment' : 'Payment terms not recorded'} | Status: ${escapeHtml(paymentStatus)}</div>
           <div>${totalLabel}: ${currency(paymentTotal)} | Paid: ${currency(sale.paid_amount)}${sale.payment_status === 'refunded' ? ` | Refunded: ${currency(sale.refunded_amount)}` : ''}</div>
+          ${paymentLines}
         </section>`
     const totalSection = includeGst
       ? `<div class="tax-totals">
@@ -508,7 +558,7 @@ export default function Sales() {
 
   function openEditSale(sale) {
     const item = sale.items[0]
-    if (!item) return
+    if (!item || sale.items.length !== 1) return
     setEditModal(sale)
     setEditForm({
       customer_name: sale.customer_name || '',
@@ -647,7 +697,7 @@ export default function Sales() {
                           </div>
                           <div className="flex flex-wrap items-center gap-2">
                             <button type="button" className="btn btn-sm" onClick={() => { setBillSale(sale); setBillType(Number(sale.gst_rate) > 0 ? 'gst' : 'normal') }}>Bill</button>
-                            {canManage && sale.status === 'completed' && !Number(sale.gst_rate) && <button type="button" className="btn btn-sm" onClick={() => openEditSale(sale)}>Edit</button>}
+                            {canManage && sale.items.length === 1 && sale.status === 'completed' && !Number(sale.gst_rate) && <button type="button" className="btn btn-sm" onClick={() => openEditSale(sale)}>Edit</button>}
                             {canManage && sale.payment_plan === 'emi' && <button type="button" className="btn btn-sm" onClick={() => openPaymentModal(sale)}>Payments</button>}
                             {canManage && sale.status === 'completed' && <button type="button" className="btn btn-sm text-red-600" onClick={() => void cancelSale(sale)}>Cancel</button>}
                             <button type="button" className="btn btn-sm" onClick={() => setExpandedSaleId(null)}>Close</button>
@@ -663,126 +713,90 @@ export default function Sales() {
         </div>
       )}
 
-      {saleModal && <Modal title="Add Sale" onClose={closeSaleModal} size="lg">
+      {saleModal && <Modal title="Add Sale" onClose={() => { if (!savingSale) closeSaleModal() }} size="lg">
         <form onSubmit={completeSale} className="space-y-4">
           <section>
-            <h3 className="text-sm font-semibold text-slate-700 mb-2">Customer information</h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div><label className="label">Customer Name *</label><input required className="input" value={saleForm.customer_name} onChange={event => setSaleForm({ ...saleForm, customer_name: event.target.value })} /></div>
-              <div><label className="label">Customer Mobile Number *</label><input required type="tel" className="input" value={saleForm.customer_mobile} onChange={event => setSaleForm({ ...saleForm, customer_mobile: event.target.value })} /></div>
+            <h3 className="mb-2 text-sm font-semibold text-slate-700">Customer information</h3>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <label><span className="label">Customer Name *</span><input required className="input" value={saleForm.customer_name} onChange={event => setSaleForm({ ...saleForm, customer_name: event.target.value })} /></label>
+              <label><span className="label">Customer Mobile Number *</span><input required type="tel" className="input" value={saleForm.customer_mobile} onChange={event => setSaleForm({ ...saleForm, customer_mobile: event.target.value })} /></label>
             </div>
           </section>
           <section>
-            <h3 className="text-sm font-semibold text-slate-700 mb-2">Product information</h3>
+            <h3 className="mb-2 text-sm font-semibold text-slate-700">Products</h3>
             <div className="space-y-3">
-              <div className="rounded-lg border border-gray-100 p-3">
-                {!saleProductGroup ? (
-                  <>
-                    <p className="mb-2 text-sm font-medium text-slate-700">1. Choose a product category</p>
-                    <div className="grid gap-2 sm:grid-cols-2">
-                      {saleProductCategoryGroups.map(group => {
-                        const count = group.isCombo
-                          ? purifierModels.length
-                          : products.filter(product => group.categories.includes(product.category)).length
-                        return <button key={group.name} type="button" className="rounded-lg border border-gray-200 px-3 py-2 text-left hover:border-brand hover:bg-teal-50" onClick={() => {
-                          setSaleProductGroup(group.name)
-                          setSaleProductCategory('')
-                          setSalePurifierModelId('')
-                        }}>
-                          <span className="block text-sm font-medium">{group.name}</span>
-                          <span className="text-xs text-gray-500">{count} {group.isCombo ? 'purifier models' : 'products'}</span>
-                        </button>
-                      })}
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    <div className="mb-2 flex flex-wrap items-center gap-2">
-                      <button type="button" className="btn btn-sm" onClick={() => {
-                        if (saleProductCategory || salePurifierModelId) {
-                          setSaleProductCategory('')
-                          setSalePurifierModelId('')
-                          setSaleProductSearch('')
-                        } else {
-                          setSaleProductGroup('')
-                        }
-                      }}>← Back</button>
-                      <span className="text-sm text-gray-500">{saleProductGroup}</span>
-                      {saleProductCategory && <><span className="text-gray-300">/</span><span className="text-sm font-medium">{saleProductCategory}</span></>}
-                      {salePurifierModel && <><span className="text-gray-300">/</span><span className="text-sm font-medium">{salePurifierModel.name}</span></>}
-                    </div>
-
-                    {!saleProductCategory && !salePurifierModelId && !saleProductGroupDetails?.isCombo ? (
-                      <div className="grid gap-2 sm:grid-cols-2">
-                        {(saleProductGroupDetails?.categories || []).map(category => {
-                          const count = products.filter(product => product.category === category).length
-                          return <button key={category} type="button" className="rounded-lg border border-gray-200 px-3 py-2 text-left hover:border-brand hover:bg-teal-50" onClick={() => setSaleProductCategory(category)}>
-                            <span className="block text-sm font-medium">{category}</span>
-                            <span className="text-xs text-gray-500">{count} products</span>
-                          </button>
-                        })}
-                      </div>
-                    ) : saleProductGroupDetails?.isCombo && !salePurifierModelId ? (
-                      <div className="grid gap-2 sm:grid-cols-2">
-                        {purifierModels.map(model => <button key={model.id} type="button" className="rounded-lg border border-gray-200 px-3 py-2 text-left hover:border-brand hover:bg-teal-50" onClick={() => setSalePurifierModelId(model.id)}>
-                          <span className="block text-sm font-medium">{model.name}</span>
-                          <span className="text-xs text-gray-500">{model.model}</span>
-                        </button>)}
-                        {purifierModels.length === 0 && <p className="col-span-full py-3 text-center text-sm text-gray-500">No purifier models are available.</p>}
-                      </div>
-                    ) : (
-                      <div className="space-y-2">
-                        <input className="input text-sm" placeholder="Search products in this category…" value={saleProductSearch} onChange={event => setSaleProductSearch(event.target.value)} />
-                        {productsForSaleSelection.length === 0 ? (
-                          <p className="py-3 text-center text-sm text-gray-500">No products match this category and search.</p>
-                        ) : <div className="max-h-48 space-y-2 overflow-y-auto">
-                          {productsForSaleSelection.map(product => <button key={product.id} type="button" disabled={Number(product.stock_quantity) < 1} className={`w-full rounded-lg border p-3 text-left ${saleForm.product_id === product.id ? 'border-teal-600 bg-teal-50' : 'border-gray-200'} disabled:cursor-not-allowed disabled:opacity-50`} onClick={() => chooseProduct(product.id)}>
-                            <span className="flex items-start justify-between gap-2">
-                              <span>
-                                <span className="block text-sm font-medium">{product.name}</span>
-                                <span className="block text-xs text-gray-500">{vendorNames.get(product.vendor_id) || 'Vendor'} · {product.stock_quantity} in stock</span>
-                              </span>
-                              <span className="whitespace-nowrap text-sm font-medium text-green-700">{currency(product.min_selling_price)}+</span>
-                            </span>
-                          </button>)}
-                        </div>}
-                      </div>
-                    )}
-                  </>
-                )}
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <label>
+                  <span className="label">Product Category</span>
+                  <select className="input" value={saleProductGroup} onChange={event => chooseSaleCategory(event.target.value)}>
+                    <option value="">Select category</option>
+                    {saleProductCategoryGroups.map(group => <option key={group.name} value={group.name}>{group.name}</option>)}
+                  </select>
+                </label>
+                <label>
+                  <span className="label">Product</span>
+                  <select className="input disabled:bg-gray-50" disabled={categoryProducts.length === 0} value={saleProductId} onChange={event => setSaleProductId(event.target.value)}>
+                    <option value="">
+                      {!saleProductGroupDetails ? 'Choose a category first' : categoryProducts.length === 0 ? 'No products in this category' : 'Select product'}
+                    </option>
+                    {categoryProducts.map(product => {
+                      const added = addedProductIds.has(product.id)
+                      const inStock = Number(product.stock_quantity) > 0
+                      const status = added ? 'Added to sale' : inStock ? `${product.stock_quantity} in stock` : 'Out of stock'
+                      return (
+                        <option key={product.id} value={product.id} disabled={added || !inStock}>
+                          {[product.name, product.brand, vendorNames.get(product.vendor_id), status].filter(Boolean).join(' · ')}
+                        </option>
+                      )
+                    })}
+                  </select>
+                </label>
               </div>
-              {selectedProduct && <div className="rounded-lg bg-teal-50 px-3 py-2 text-sm"><span className="text-gray-600">Selected product:</span> <strong>{selectedProduct.name}</strong></div>}
-              {selectedProduct && <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 rounded-lg bg-gray-50 p-3 text-sm">
-                <div><div className="text-xs text-gray-500">Available Quantity</div><div className="font-medium">{selectedProduct.stock_quantity}</div></div>
-                <div><div className="text-xs text-gray-500">Minimum Sale Price</div><div className="font-medium">{currency(selectedProduct.min_selling_price)}</div></div>
-                <div><div className="text-xs text-gray-500">Maximum Sale Price</div><div className="font-medium">{currency(selectedProduct.max_selling_price)}</div></div>
+              <div className="flex justify-end">
+                <button type="button" className="btn btn-sm disabled:opacity-50" onClick={addSaleProduct} disabled={!canAddSaleProduct || savingSale}>+ Add product</button>
+              </div>
+              {saleItems.length > 0 && <div className="overflow-hidden rounded-lg border border-gray-100">
+                <div className="bg-gray-50 px-3 py-2 text-xs font-semibold text-gray-600">Selected products ({saleItems.length})</div>
+                {saleItems.map(item => {
+                  const product = productsById.get(item.product_id)
+                  const itemError = saleItemError(item, product)
+                  return <div key={item.product_id} className="space-y-2 border-t border-gray-100 px-3 py-2 text-sm">
+                    <div className="flex items-start justify-between gap-3">
+                      <div><strong>{product?.name || 'Unavailable product'}</strong><div className="text-xs text-gray-500">{vendorNames.get(product?.vendor_id)}</div></div>
+                      <button type="button" className="text-xs text-red-700 hover:underline" aria-label={`Remove ${product?.name || 'product'}`} onClick={() => setSaleItems(items => items.filter(row => row.product_id !== item.product_id))}>Remove</button>
+                    </div>
+                    <div className="grid grid-cols-2 items-end gap-2 sm:grid-cols-3">
+                      <label><span className="label">Quantity</span><input required type="number" min="1" max={product?.stock_quantity} step="1" className="input" value={item.quantity} onChange={event => updateSaleItem(item.product_id, 'quantity', event.target.value)} /></label>
+                      <label><span className="label">Unit price</span><input required type="number" min={product?.min_selling_price ?? 0} step="0.01" className="input" value={item.selling_price} onChange={event => updateSaleItem(item.product_id, 'selling_price', event.target.value)} /></label>
+                      <strong className="col-span-2 pb-2 text-right sm:col-span-1">{currency(toPaise(item.selling_price) * Number(item.quantity) / 100)}</strong>
+                    </div>
+                    {itemError && <p className="text-xs text-red-700">{itemError}</p>}
+                  </div>
+                })}
               </div>}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div><label className="label">Sale Quantity *</label><input required type="number" min="1" step="1" className="input" value={saleForm.quantity} onChange={event => setSaleForm({ ...saleForm, quantity: event.target.value })} />{stockInvalid && <p className="mt-1 text-xs text-red-600">Quantity exceeds the available stock of {selectedProduct.stock_quantity}.</p>}</div>
-                <div><label className="label">Sale Price *</label><input required type="number" min={selectedProduct?.min_selling_price ?? 0} step="0.01" className="input" value={saleForm.selling_price} onChange={event => setSaleForm({ ...saleForm, selling_price: event.target.value })} />{priceInvalid && selectedProduct && <p className="mt-1 text-xs text-red-600">Sale price must be at least {currency(selectedProduct.min_selling_price)}. There is no maximum limit.</p>}</div>
-              </div>
               <div className="flex justify-between rounded-lg bg-blue-50 px-3 py-2 text-sm"><span className="text-blue-800">Total Amount</span><strong className="text-blue-900">{currency(total)}</strong></div>
             </div>
           </section>
           <section>
-            <h3 className="text-sm font-semibold text-slate-700 mb-2">Customer payment</h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div><label className="label">Payment plan</label><select className="input" value={saleForm.payment_plan} onChange={event => setSaleForm({ ...saleForm, payment_plan: event.target.value })}><option value="full">Full payment</option><option value="emi">EMI / installments</option></select></div>
-              <div><label className="label">Payment method</label><select className="input" value={saleForm.payment_method} onChange={event => setSaleForm({ ...saleForm, payment_method: event.target.value })}><option value="cash">Cash</option><option value="bank_transfer">Bank transfer</option><option value="upi">UPI</option></select></div>
-              {saleForm.payment_plan === 'full' ? (
-                <div><label className="label">Payment date *</label><input required type="date" className="input" value={saleForm.payment_date} onChange={event => setSaleForm({ ...saleForm, payment_date: event.target.value })} /></div>
-              ) : <>
-                <div><label className="label">Advance payment</label><input required type="number" min="0" max={Math.max(0, total - 0.01)} step="0.01" className="input" value={saleForm.initial_payment} onChange={event => setSaleForm({ ...saleForm, initial_payment: event.target.value })} /></div>
-                <div className="flex items-end rounded-lg bg-gray-50 px-3 py-2 text-sm"><div>Remaining balance <strong className="ml-1">{currency(Math.max(0, total - (Number.isFinite(initialPayment) ? initialPayment : 0)))}</strong></div></div>
-                <div><label className="label">Number of installments</label><div className="input bg-gray-50">{EMI_INSTALLMENT_COUNT} total monthly installments</div></div>
-                {Number.isFinite(initialPayment) && remainingInstallments > 0 && <p className="sm:col-span-2 text-xs text-gray-500">Approximate monthly installment: {currency((total - initialPayment) / remainingInstallments)}. Final installment is adjusted for rounding.</p>}
-                {initialPayment > 0 && <div className="sm:col-span-2"><label className="label">Advance payment date *</label><input required type="date" className="input" value={saleForm.payment_date} onChange={event => setSaleForm({ ...saleForm, payment_date: event.target.value })} /><p className="mt-1 text-xs text-gray-500">The advance counts as installment 1. The next installment is due {addMonthsToDate(saleForm.payment_date, 1)}; the remaining installments are monthly.</p></div>}
-                {initialPayment <= 0 && <p className="sm:col-span-2 text-xs text-gray-500">The first installment is due {addMonthsToDate(todayDate(), 1)}. The remaining installments are monthly.</p>}
-                {emiInvalid && <p className="sm:col-span-2 text-xs text-red-600">Enter a valid advance amount below the sale total and a payment date when paying an advance.</p>}
-              </>}
+            <h3 className="mb-2 text-sm font-semibold text-slate-700">Customer payment</h3>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <SalePaymentFields title="Customer Plan 1" payment={saleForm.first_payment} onChange={(field, value) => updateSalePayment('first_payment', field, value)} />
+              <SalePaymentFields title="Customer Plan 2" payment={saleForm.second_payment} onChange={(field, value) => updateSalePayment('second_payment', field, value)} />
+            </div>
+            <div className="mt-3 rounded-lg bg-teal-50 px-3 py-2 text-sm" aria-live="polite">
+              <div className="flex justify-between gap-3"><span>Remaining balance</span><strong>{currency(Math.max(0, balancePaise) / 100)}</strong></div>
+              {balancePaise > 0 && !cartInvalid && !paymentError && <p className="mt-1 text-xs text-teal-900">
+                {remainingInstallments} monthly {remainingInstallments === 1 ? 'installment' : 'installments'} will appear in EMI → Product EMI. First due {addMonthsToDate(latestPaymentDate || todayDate(), 1)}.
+              </p>}
+              {paymentError && <p className="mt-1 text-xs text-red-700">{paymentError}</p>}
             </div>
           </section>
-          <ModalFooter><button type="button" className="btn" onClick={closeSaleModal}>Cancel</button><button disabled={savingSale || !selectedProduct || Boolean(priceInvalid) || Boolean(stockInvalid) || Boolean(emiInvalid)} className="btn-primary rounded-lg px-4 py-1.5 text-sm disabled:opacity-50">{savingSale ? 'Completing…' : 'Complete Sale'}</button></ModalFooter>
+          <ModalFooter>
+            <button type="button" className="btn" disabled={savingSale} onClick={closeSaleModal}>Cancel</button>
+            <button type="submit" disabled={savingSale || saleItems.length === 0 || cartInvalid || Boolean(paymentError)} className="btn-primary rounded-lg px-4 py-1.5 text-sm disabled:opacity-50">
+              {savingSale ? 'Completing…' : 'Complete Sale'}
+            </button>
+          </ModalFooter>
         </form>
       </Modal>}
       {editModal && editForm && <Modal title={`Edit Sale · ${editModal.id.slice(0, 8).toUpperCase()}`} onClose={() => { setEditModal(null); setEditForm(null) }} size="lg">
@@ -868,12 +882,25 @@ export default function Sales() {
             <p className="text-gray-600">{billSale.payment_plan === 'full' ? 'Full payment' : 'Payment terms not recorded'} · Status: {billSale.payment_status === 'refunded' ? `Refunded (${currency(billSale.refunded_amount)})` : billSale.payment_status || 'not recorded'}</p>
             <p className="text-xs text-gray-500">{billType === 'gst' ? `Sale total (${billHasSavedGst ? 'incl.' : 'excl.'} GST)` : 'Total'} {currency(billSale.total_amount)} · Paid {currency(billSale.paid_amount)}</p>
           </section>}
+          {billSale.payment_transactions.length > 0 && <section className="rounded-lg border border-gray-100 p-3 text-sm">
+            <h3 className="mb-2 font-semibold text-slate-800">Payment history</h3>
+            <ul className="space-y-1">
+              {billSale.payment_transactions.map(transaction => <li key={transaction.id} className="flex justify-between gap-3">
+                <span>{transaction.payment_date} · {paymentMethodLabel(transaction.payment_method)}{transaction.transaction_type === 'refund' ? ' refund' : ''}</span>
+                <strong>{currency(transaction.amount)}</strong>
+              </li>)}
+            </ul>
+          </section>}
           {billType === 'gst' && <p className="text-xs text-gray-500">{billSale.payment_plan === 'emi'
             ? billHasSavedGst
               ? '18% GST is included in the EMI total. Paid amounts are preserved and unpaid installments have been recalculated.'
               : 'Printing this GST bill will add 18% to the EMI total and recalculate unpaid installments. Amounts already paid will be preserved.'
             : '18% GST is added to this bill only. Recorded sale and payment amounts remain unchanged.'}</p>}
-          <ModalFooter><button type="button" disabled={savingBill} className="btn disabled:opacity-50" onClick={() => setBillSale(null)}>Close</button><button type="button" disabled={savingBill} className="btn-primary rounded-lg px-4 py-1.5 text-sm disabled:opacity-50" onClick={printSelectedBill}>Print / Download {billType === 'gst' ? 'GST' : 'normal'} bill</button></ModalFooter>
+          <ModalFooter>
+            <button type="button" disabled={savingBill} className="btn disabled:opacity-50" onClick={() => setBillSale(null)}>Close</button>
+            {billSale.status === 'completed' && billSale.payment_plan === 'emi' && <button type="button" disabled={savingBill} className="btn disabled:opacity-50" onClick={() => navigate('/emi?tab=product')}>View Product EMI</button>}
+            <button type="button" disabled={savingBill} className="btn-primary rounded-lg px-4 py-1.5 text-sm disabled:opacity-50" onClick={printSelectedBill}>Print / Download {billType === 'gst' ? 'GST' : 'normal'} bill</button>
+          </ModalFooter>
         </div>
       </Modal>}
       {paymentModal && <Modal title={`Customer payments · ${paymentModal.id.slice(0, 8).toUpperCase()}`} onClose={() => setPaymentModal(null)} size="lg">
@@ -899,7 +926,7 @@ export default function Sales() {
               <h3 className="text-sm font-semibold">Record installment {selectedSchedule.installment_number}</h3>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div><label className="label">Amount *</label><input required type="number" min="0.01" max={Number(selectedSchedule.amount) - Number(selectedSchedule.paid_amount)} step="0.01" className="input" value={paymentForm.amount} onChange={event => changePaymentForm('amount', event.target.value)} /></div>
-                <div><label className="label">Payment method *</label><select className="input" value={paymentForm.payment_method} onChange={event => changePaymentForm('payment_method', event.target.value)}><option value="cash">Cash</option><option value="bank_transfer">Bank transfer</option><option value="upi">UPI</option></select></div>
+                <div><label className="label">Payment method *</label><select className="input" value={paymentForm.payment_method} onChange={event => changePaymentForm('payment_method', event.target.value)}><option value="cash">Cash</option><option value="bank_transfer">Bank transfer</option><option value="upi">UPI</option><option value="cheque">Cheque</option></select></div>
                 <div><label className="label">Payment date *</label><input required type="date" className="input" value={paymentForm.payment_date} onChange={event => changePaymentForm('payment_date', event.target.value)} /></div>
                 <div><label className="label">Reference</label><input className="input" value={paymentForm.reference} onChange={event => changePaymentForm('reference', event.target.value)} /></div>
                 <div className="sm:col-span-2"><label className="label">Notes</label><textarea className="input" rows="2" value={paymentForm.notes} onChange={event => changePaymentForm('notes', event.target.value)} /></div>

@@ -31,7 +31,8 @@ function fileToCompressedDataUrl(file, maxDim = 320, quality = 0.6) {
 
 export default function Inventory() {
   const { user }          = useAuth()
-  const { business, setBusiness, inventoryLocation, setInventoryLocation } = useBusiness()
+  const { setBusiness, inventoryLocation, setInventoryLocation } = useBusiness()
+  const business = 'b2c'
   const [items, setItems] = useState([])
   const [search, setSearch]   = useState('')
   const [catFilter, setCatFilter] = useState('all')
@@ -56,6 +57,10 @@ export default function Inventory() {
   const [editItemModal, setEditItemModal] = useState(null)
   const [editForm, setEditForm] = useState(null)
 
+  useEffect(() => {
+    setBusiness('b2c')
+    setInventoryLocation('head_office')
+  }, [setBusiness, setInventoryLocation])
   useEffect(() => { load() }, [business, inventoryLocation])
 
   async function load() {
@@ -189,7 +194,6 @@ export default function Inventory() {
   }
 
   const isB2C = business === 'b2c'
-  const isHeadOffice = inventoryLocation === 'head_office'
   const componentCategories = ['Cabinet', 'Filter', 'Pump & Electrical','Fully Automatic Water Level Controller', 'Fittings & Accessories', 'Other']
 
   function EditableCell({ item, field, type='text', canEdit }) {
@@ -254,29 +258,12 @@ export default function Inventory() {
 
   return (
     <div>
-      {/* Inventory Location + B2C / B2B switcher */}
+      {/* Inventory location + B2C inventory */}
       <div className="flex flex-col sm:flex-row sm:items-center gap-3 mb-4">
         <h1 className="page-title mb-0">Service Stock</h1>
         <div className="flex flex-wrap gap-2">
-          <div className="flex rounded-lg overflow-hidden border border-gray-200 text-xs sm:text-xs flex-1 sm:flex-none">
-            <button onClick={()=>setInventoryLocation('head_office')}
-              className={`flex-1 px-3 sm:px-4 py-2 sm:py-1.5 font-medium transition-colors ${isHeadOffice?'bg-purple-500 text-white':'bg-white text-gray-500 hover:bg-gray-50'}`}>
-              📦 Head Office
-            </button>
-            <button onClick={()=>setInventoryLocation('branch_1')}
-              className={`flex-1 px-3 sm:px-4 py-2 sm:py-1.5 font-medium transition-colors ${!isHeadOffice?'bg-green-500 text-white':'bg-white text-gray-500 hover:bg-gray-50'}`}>
-              🏢 Branch 1
-            </button>
-          </div>
-          <div className="flex rounded-lg overflow-hidden border border-gray-200 text-xs flex-1 sm:flex-none">
-            <button onClick={()=>setBusiness('b2c')}
-              className={`flex-1 px-3 sm:px-4 py-2 sm:py-1.5 font-medium transition-colors ${isB2C?'bg-blue-500 text-white':'bg-white text-gray-500 hover:bg-gray-50'}`}>
-              B2C — RO Parts
-            </button>
-            <button onClick={()=>setBusiness('b2b')}
-              className={`flex-1 px-3 sm:px-4 py-2 sm:py-1.5 font-medium transition-colors ${!isB2C?'bg-emerald-500 text-white':'bg-white text-gray-500 hover:bg-gray-50'}`}>
-              B2B — Commercial
-            </button>
+          <div className="rounded-lg border border-purple-200 bg-purple-50 px-4 py-2 text-xs font-medium text-purple-700">
+            📦 Head Office
           </div>
         </div>
       </div>
@@ -477,7 +464,7 @@ export default function Inventory() {
 
       {/* Add item modal — manager and admin */}
       {addModal && canEdit && (
-        <Modal title={`Add new ${business.toUpperCase()} item [${isHeadOffice ? 'Head Office' : 'Branch 1'}]`} onClose={()=>{setAddModal(false); setForm({ name:'', category:'', qty:0, min_qty:5, landing_price:0, purchase_price:0, selling_price:0, notes:'', image_url:'' }); setCustomCategory('')}} size="lg">
+        <Modal title={`Add new ${business.toUpperCase()} item [Head Office]`} onClose={()=>{setAddModal(false); setForm({ name:'', category:'', qty:0, min_qty:5, landing_price:0, purchase_price:0, selling_price:0, notes:'', image_url:'' }); setCustomCategory('')}} size="lg">
           <div className="grid grid-cols-2 gap-3">
             <div className="col-span-2"><label className="label">Item name</label><input className="input" value={form.name} onChange={e=>setForm(f=>({...f,name:e.target.value}))}/></div>
             <div><label className="label">Category</label>
@@ -511,7 +498,7 @@ export default function Inventory() {
           </div>
           <ModalFooter>
             <button className="btn" onClick={()=>setAddModal(false)}>Cancel</button>
-            <button className={isB2C?'btn-primary rounded-lg px-4 py-1.5 text-sm':'btn-b2b rounded-lg px-4 py-1.5 text-sm'} onClick={addItem}>Add item</button>
+            <button className="btn-primary rounded-lg px-4 py-1.5 text-sm" onClick={addItem}>Add item</button>
           </ModalFooter>
         </Modal>
       )}

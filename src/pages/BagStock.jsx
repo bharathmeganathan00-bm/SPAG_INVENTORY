@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
 import { useBusiness } from '../context/BusinessContext'
+import { isServiceTeamRole, SERVICE_TEAM_ROLES } from '../lib/roles'
 import { fmt12, logAction } from '../lib/utils'
 import Modal, { ModalFooter } from '../components/Modal'
 
@@ -11,7 +12,7 @@ export default function BagStock() {
   const [bags, setBags]     = useState([])
   const [stock, setStock]   = useState([])
   const [techs, setTechs]   = useState([])
-  const [selTech, setSelTech] = useState(user.role==='technician' ? user.id : '')
+  const [selTech, setSelTech] = useState(isServiceTeamRole(user.role) ? user.id : '')
   const [tab, setTab]       = useState('current')
   const [selectedMonth, setSelectedMonth] = useState('')
   const [dispatchModal, setDispatch] = useState(false)
@@ -19,7 +20,7 @@ export default function BagStock() {
   const [dForm, setDForm]   = useState({ technician_id:'', stock_id:'', qty:1 })
   const [useQty, setUseQty] = useState(1)
   const [useNote, setUseNote] = useState('')
-  const isTech = user.role === 'technician'
+  const isTech = isServiceTeamRole(user.role)
   const isAdmin = user.role === 'admin'
   const isMgr   = user.role === 'manager'
 
@@ -29,7 +30,7 @@ export default function BagStock() {
   async function loadAll() {
     const [s, t] = await Promise.all([
       supabase.from('stock').select('id,name,category,business,qty,branch').eq('branch', inventoryLocation).order('name'),
-      supabase.from('app_users').select('id,name').eq('role','technician').eq('status','active'),
+      supabase.from('app_users').select('id,name').in('role', SERVICE_TEAM_ROLES).eq('status','active'),
     ])
     setStock(s.data||[])
     setTechs(t.data||[])

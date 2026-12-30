@@ -178,6 +178,7 @@ export default function Users() {
               <option value="admin">Admin</option>
               <option value="manager">Manager</option>
               <option value="technician">Technician</option>
+              <option value="staff">Staff</option>
             </select>
           </label>
           <label className="text-sm font-medium text-gray-700">

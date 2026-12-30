@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
+import { isServiceTeamRole } from '../lib/roles'
 import Modal, { ModalFooter } from '../components/Modal'
 import { fmt12 } from '../lib/utils'
 
@@ -32,21 +33,21 @@ export default function LeavePermission() {
   const [approvalModal, setApprovalModal] = useState(null)
   const [rejectionReason, setRejectionReason] = useState('')
   
-  const isTechnician = user?.role === 'technician'
+  const isTechnician = isServiceTeamRole(user?.role)
   const isAdmin = user?.role === 'admin'
   const isManager = user?.role === 'manager'
-  const canSubmitRequest = user?.role === 'technician' || user?.role === 'admin'
+  const canSubmitRequest = isTechnician || isAdmin
   const canApprove = user?.role === 'manager' || user?.role === 'admin'
 
   // Who may approve/reject a given request:
   //   - never your own request
   //   - admin   → anyone's request
-  //   - manager → only technician requests
+  //   - manager → technician and staff requests
   const canReview = (r) => {
     if (!r || r.status !== 'pending') return false
     if (r.technician_id === user.id) return false
     if (isAdmin) return true
-    if (isManager) return (r._requesterRole || 'technician') === 'technician'
+    if (isManager) return isServiceTeamRole(r._requesterRole || 'technician')
     return false
   }
 
@@ -56,7 +57,7 @@ export default function LeavePermission() {
 
   async function loadRequests() {
     // Approvers (admin / manager) see every request so they can review them.
-    // A technician (submit-only) sees just their own requests.
+    // Technicians and staff see just their own requests.
     let query = supabase.from('leave_requests').select('*')
 
     if (!canApprove) {
@@ -70,7 +71,7 @@ export default function LeavePermission() {
     }
 
     // Attach each requester's role so the approval flow can be enforced:
-    //   manager → approves/rejects TECHNICIAN requests
+    //   manager → approves/rejects technician and staff requests
     //   admin   → approves/rejects everyone's requests
     const { data: users, error: usersError } = await supabase.from('app_users').select('id, role')
     if (usersError) {

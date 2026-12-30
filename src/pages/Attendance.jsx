@@ -2,6 +2,7 @@
 import React, { useState, useEffect, useRef } from 'react'
 import { useAuth } from '../context/AuthContext.jsx'
 import { supabase } from '../lib/supabase'
+import { isServiceTeamRole } from '../lib/roles'
 import Toast from '../components/Toast.jsx'
 import jsQR from 'jsqr'
 import QRCode from 'qrcode'
@@ -48,7 +49,7 @@ export default function Attendance() {
 
   const role = user?.role
   const userName = user?.name || user?.email || 'User'
-  const canScan = role === 'technician' || role === 'admin'
+  const canScan = isServiceTeamRole(role) || role === 'admin'
   const canViewAll = role === 'admin' || role === 'manager'
   const canManageQr = role === 'admin' || role === 'manager'
 
@@ -344,7 +345,7 @@ export default function Attendance() {
                   {myOpen ? 'Scan to Check Out' : 'Scan to Check In'}
                 </button>
               ) : (
-                <p className="text-center text-sm text-gray-500 py-4">Attendance marking is for technicians and admins.</p>
+                <p className="text-center text-sm text-gray-500 py-4">Technicians, staff, and admins can mark attendance.</p>
               )}
 
               <p className="text-xs text-gray-400 text-center mt-3">

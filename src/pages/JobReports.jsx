@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { fmt12 } from '../lib/utils'
+import { SERVICE_TEAM_ROLES } from '../lib/roles'
 import Modal, { ModalFooter } from '../components/Modal'
 
 export default function JobReports() {
@@ -37,7 +38,7 @@ export default function JobReports() {
     const { data } = await q
     setJobs(data||[])
 
-    const { data: t } = await supabase.from('app_users').select('id,name').eq('role','technician').eq('status','active')
+    const { data: t } = await supabase.from('app_users').select('id,name').in('role', SERVICE_TEAM_ROLES).eq('status','active')
     setTechs(t||[])
     setLoading(false)
   }

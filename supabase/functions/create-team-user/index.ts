@@ -107,7 +107,7 @@ Deno.serve(async (request) => {
   if (password.length < 6 || password.length > 128) {
     return jsonResponse({ error: 'Password must be between 6 and 128 characters.' }, 400)
   }
-  if (!['admin', 'manager', 'technician'].includes(role)) {
+  if (!['admin', 'manager', 'technician', 'staff'].includes(role)) {
     return jsonResponse({ error: 'Choose a valid team role.' }, 400)
   }
   if (area.length > 100) return jsonResponse({ error: 'Area must be 100 characters or fewer.' }, 400)

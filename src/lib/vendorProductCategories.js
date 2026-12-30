@@ -51,3 +51,7 @@ export function getVendorProductCategoryGroups(products = []) {
     ...(otherCategories.length ? [{ name: 'Other categories', categories: otherCategories }] : []),
   ]
 }
+
+export function findVendorProductCategoryGroup(groups, category) {
+  return groups.find(group => group.isCombo ? category === 'Combo Set' : group.categories.includes(category))
+}

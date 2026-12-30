@@ -3,6 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext.jsx';
 import Toast from '../components/Toast.jsx';
 import { supabase } from '../lib/supabase.js';
+import { SERVICE_TEAM_ROLES } from '../lib/roles.js';
 import {
   enrichAttendanceWithUserNames,
   formatTime,
@@ -44,7 +45,7 @@ const AttendanceTracker = () => {
         .from('app_users')
         .select('id, name, role')
         .eq('status', 'active')
-        .in('role', ['admin', 'technician', 'manager'])
+        .in('role', ['admin', 'manager', ...SERVICE_TEAM_ROLES])
         .order('name', { ascending: true });
       if (error) throw error
       setTechnicians(data || []);

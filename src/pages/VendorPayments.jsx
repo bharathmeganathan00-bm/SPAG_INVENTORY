@@ -287,9 +287,9 @@ export default function VendorPayments() {
 
       {isVendorProfile && <section className="bg-white border border-gray-100 rounded-xl overflow-hidden mb-5">
         <div className="p-4 border-b border-gray-100"><h2 className="font-semibold">Vendor products</h2></div>
-        {vendorProducts.length ? <div className="overflow-x-auto"><table className="w-full text-sm min-w-[650px]">
-          <thead><tr className="bg-gray-50 text-left"><th className="th">Product</th><th className="th">Category</th><th className="th">Available stock</th><th className="th">Purchase price</th><th className="th">Status</th></tr></thead>
-          <tbody>{vendorProducts.map(product => <tr key={product.id} className="border-t"><td className="td">{product.name}</td><td className="td">{product.category}</td><td className="td">{product.stock_quantity}</td><td className="td">{money(product.purchase_price)}</td><td className="td">{product.is_active ? 'Active' : 'Inactive'}</td></tr>)}</tbody>
+        {vendorProducts.length ? <div className="overflow-x-auto"><table className="w-full text-sm min-w-[700px]">
+          <thead><tr className="bg-gray-50 text-left"><th className="th">Product</th><th className="th">Category</th><th className="th">Brand</th><th className="th">Available stock</th><th className="th">Purchase price</th><th className="th">Status</th></tr></thead>
+          <tbody>{vendorProducts.map(product => <tr key={product.id} className="border-t"><td className="td">{product.name}</td><td className="td">{product.category}</td><td className="td">{product.brand || '—'}</td><td className="td">{product.stock_quantity}</td><td className="td">{money(product.purchase_price)}</td><td className="td">{product.is_active ? 'Active' : 'Inactive'}</td></tr>)}</tbody>
         </table></div> : <p className="p-5 text-sm text-gray-500">No products registered for this vendor.</p>}
       </section>}
 

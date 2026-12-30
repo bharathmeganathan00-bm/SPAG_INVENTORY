@@ -1,6 +1,7 @@
  import { useEffect, useState, useRef } from 'react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
+import { isServiceTeamRole, SERVICE_TEAM_ROLES } from '../lib/roles'
 import { fmt12, logAction } from '../lib/utils'
 import Modal, { ModalFooter } from '../components/Modal'
 
@@ -53,7 +54,7 @@ export default function TechTracker() {
   const [invSearch, setInvSearch] = useState('')
   const [invCategory, setInvCategory] = useState('membrane')
 
-  const isTech = user.role === 'technician'
+  const isTech = isServiceTeamRole(user.role)
   const isMgr  = user.role === 'manager' || user.role === 'admin'
 
   useEffect(() => {
@@ -70,7 +71,7 @@ export default function TechTracker() {
       jQ,
       supabase.from('extra_hours_requests').select('*').eq('status','pending'),
       supabase.from('customers').select('id,name,mobile,address,area'),
-      supabase.from('app_users').select('id,name').eq('role','technician').eq('status','active'),
+      supabase.from('app_users').select('id,name').in('role', SERVICE_TEAM_ROLES).eq('status','active'),
       supabase.from('job_pauses').select('*').is('resumed_at', null),
     ])
     setJobs(j.data||[])

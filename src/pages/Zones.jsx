@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
+import { SERVICE_TEAM_ROLES } from '../lib/roles'
 import { fmt12, logAction } from '../lib/utils'
 import Modal, { ModalFooter } from '../components/Modal'
 
@@ -22,7 +23,7 @@ export default function Zones() {
   async function loadAll() {
     const [z, u, a] = await Promise.all([
       supabase.from('zones').select('*').order('km_from_kpm'),
-      supabase.from('app_users').select('id,name,role').eq('role','technician').eq('status','active'),
+      supabase.from('app_users').select('id,name,role').in('role', SERVICE_TEAM_ROLES).eq('status','active'),
       supabase.from('zone_technicians').select('*,app_users(name),zones(name)'),
     ])
     setZones(z.data||[]); setTechs(u.data||[]); setAssign(a.data||[])

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
 import { useBusiness } from '../context/BusinessContext'
@@ -67,7 +67,7 @@ const buildDeltas = (oldMap, newMap) => {
 const BLANK_FORM = {
   customer_name: '',
   customer_mobile: '',
-  customer_area: '',        // optional
+  customer_area: '',
   customer_address: '',     // optional
   wants_to_buy: true,       // true = buying a spare/cabinet now, false = lead only
   category: 'spare',        // 'spare' | 'cabinet' — which inventory list to show
@@ -95,6 +95,7 @@ export default function Enquiry() {
   const [addModal, setAddModal] = useState(false)
   const [editingId, setEditingId] = useState(null) // null = adding, otherwise the enquiry id being edited
   const [form, setForm] = useState(BLANK_FORM)
+  const areaInput = useRef(null)
   const [stockItems, setStockItems] = useState([]) // inventory for spare/cabinet selection
   const [stockSearch, setStockSearch] = useState('') // search bar inside the Add modal
   const [loading, setLoading] = useState(true)
@@ -294,7 +295,7 @@ export default function Enquiry() {
   // A Model (cabinet) purchase enquiry also becomes a real Customer record so it
   // shows up on the Customers page. Spare / plain enquiries never create a customer.
   // Stock is NOT deducted here — the enquiry itself already reserves it.
-  async function createCustomerFromModelEnquiry(items) {
+  async function createCustomerFromModelEnquiry(items, customerArea) {
     const total = parseFloat(form.spare_amount) || 0
     const branch = items[0]?.branch || inventoryLocation || 'branch_1'
     const productList = items.map(i => i.qty > 1 ? `${i.name} (x${i.qty})` : i.name).join(', ')
@@ -311,7 +312,7 @@ export default function Enquiry() {
         name: form.customer_name,
         mobile: form.customer_mobile,
         address: form.customer_address || '',
-        area: form.customer_area || '',
+        area: customerArea,
         business_type: 'b2c',
         // customers.source has a CHECK constraint (online/offline) — map the
         // enquiry source to an allowed value so the insert never silently fails.
@@ -362,6 +363,12 @@ export default function Enquiry() {
       alert('Please fill in customer name and phone number')
       return
     }
+    const customerArea = form.customer_area.trim()
+    if (!editingId && !customerArea) {
+      alert('Please enter the customer area')
+      areaInput.current?.focus()
+      return
+    }
     if (form.wants_to_buy && form.items.length === 0) {
       alert('Please add at least one item from inventory')
       return
@@ -387,8 +394,8 @@ export default function Enquiry() {
       phone: form.customer_mobile,
       customer_name: form.customer_name,
       customer_mobile: form.customer_mobile,
-      customer_area: form.customer_area || null,
-      customer_address: form.customer_address || null,
+      customer_area: customerArea,
+      customer_address: form.customer_address,
       inquiry_type: form.inquiry_type,
       source: form.source,
       status: form.status,
@@ -402,15 +409,14 @@ export default function Enquiry() {
       created_at: enquiryCreatedAt,
     }
 
-    // Save. If the optional address/area columns haven't been added yet,
-    // gracefully retry without them so enquiries still save.
+    // Older installations may lack the optional customer address column.
     const doSave = (p) => editingId
       ? supabase.from('call_enquiries').update(p).eq('id', editingId)
       : supabase.from('call_enquiries').insert([p])
 
     let { error } = await doSave(payload)
-    if (error && /customer_a(rea|ddress)|column/i.test(error.message || '')) {
-      const { customer_area, customer_address, ...rest } = payload
+    if (error && ['PGRST204', '42703'].includes(error.code) && error.message?.includes('customer_address')) {
+      const { customer_address, ...rest } = payload
       ;({ error } = await doSave(rest))
     }
     if (error) { console.error('Error saving enquiry:', error); alert(`Failed to ${editingId ? 'update' : 'save'} enquiry: ` + error.message); return }
@@ -420,7 +426,7 @@ export default function Enquiry() {
     // Model purchase → also store as a Customer (only on new enquiries, not edits)
     let customerResult = null
     if (!editingId && buying && form.category === 'cabinet' && items.length) {
-      customerResult = await createCustomerFromModelEnquiry(items)
+      customerResult = await createCustomerFromModelEnquiry(items, customerArea)
     }
 
     await logAction(user, 'enquiry', `${editingId ? 'Enquiry edited' : 'New enquiry added'} for ${form.customer_name}`)
@@ -896,20 +902,28 @@ export default function Enquiry() {
             className="input"
           />
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <input
-              type="text"
-              placeholder="Area (optional)"
-              value={form.customer_area}
-              onChange={(e) => setForm({ ...form, customer_area: e.target.value })}
-              className="input"
-            />
-            <input
-              type="text"
-              placeholder="Address (optional)"
-              value={form.customer_address}
-              onChange={(e) => setForm({ ...form, customer_address: e.target.value })}
-              className="input"
-            />
+            <label>
+              <span className="label">Area{!editingId && ' *'}</span>
+              <input
+                ref={areaInput}
+                type="text"
+                required={!editingId}
+                placeholder="Enter area"
+                value={form.customer_area}
+                onChange={(e) => setForm({ ...form, customer_area: e.target.value })}
+                className="input"
+              />
+            </label>
+            <label>
+              <span className="label">Address (optional)</span>
+              <input
+                type="text"
+                placeholder="Enter address"
+                value={form.customer_address}
+                onChange={(e) => setForm({ ...form, customer_address: e.target.value })}
+                className="input"
+              />
+            </label>
           </div>
 
           {/* Wants to buy toggle */}

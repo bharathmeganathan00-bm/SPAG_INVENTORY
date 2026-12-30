@@ -3,17 +3,18 @@ import { useNavigate } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
 import { fmt12, fmtD } from '../lib/utils'
-import { getVendorProductCategoryGroups } from '../lib/vendorProductCategories'
+import { findVendorProductCategoryGroup, getVendorProductCategoryGroups } from '../lib/vendorProductCategories'
 import Modal, { ModalFooter } from '../components/Modal'
 import Toast from '../components/Toast'
 
 const money = value => `₹${Number(value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-const emptyVendor = { name: '', contact_number: '', address: '', gst_number: '', notes: '' }
+const emptyVendor = { name: '', registration_date: '', contact_number: '', address: '', gst_number: '', notes: '' }
 const emptyProduct = {
-  vendor_id: '', name: '', category: '', purchase_price: '',
+  vendor_id: '', name: '', category_group: '', category: '', brand: '', purchase_price: '',
   min_selling_price: '', max_selling_price: '', initial_stock: 0, image_url: '', description: '',
-  service_required: false,
+  adding_brand: false,
 }
+const ADD_BRAND_OPTION = 'add'
 const todayDate = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10)
 const newStockForm = (quantity = 1, purchasePrice = '', note = '') => ({
   quantity,
@@ -91,9 +92,6 @@ export default function Vendors({ productsOnly = false }) {
   async function load() {
     setLoading(true)
     setError('')
-    const purifierModelRequest = productsOnly
-      ? supabase.from('products').select('id,name,model').eq('category', 'Purifier').order('name')
-      : Promise.resolve({ data: [], error: null })
     const [vendorResponse, productResponse, purchaseResponse, scheduleResponse, transactionResponse, chequeResponse, purifierModelResponse] = await Promise.all([
       supabase.from('vendors').select('*').order('name'),
       supabase.from('vendor_products').select('*').order('name'),
@@ -101,7 +99,7 @@ export default function Vendors({ productsOnly = false }) {
       supabase.from('vendor_purchase_payments').select('*'),
       supabase.from('vendor_purchase_payment_transactions').select('*'),
       supabase.from('vendor_cheques').select('*'),
-      purifierModelRequest,
+      supabase.from('products').select('id,name,model').eq('category', 'Purifier').order('name'),
     ])
     const failedResponse = [vendorResponse, productResponse, purchaseResponse, scheduleResponse, transactionResponse, chequeResponse, purifierModelResponse]
       .find(response => response.error)
@@ -188,11 +186,14 @@ export default function Vendors({ productsOnly = false }) {
   const filteredProducts = products.filter(product => {
     const query = search.trim().toLowerCase()
     return (vendorFilter === 'all' || product.vendor_id === vendorFilter)
-      && (!query || `${product.name} ${product.category} ${vendorNames.get(product.vendor_id) || ''}`.toLowerCase().includes(query))
+      && (!query || `${product.name} ${product.category} ${product.brand || ''} ${vendorNames.get(product.vendor_id) || ''}`.toLowerCase().includes(query))
   })
   const productCategoryGroups = useMemo(() => {
     return getVendorProductCategoryGroups(products)
   }, [products])
+  const productFormGroup = productCategoryGroups.find(group => group.name === productForm.category_group)
+  const productBrands = useMemo(() => [...new Set(products.map(product => product.brand?.trim()).filter(Boolean))]
+    .sort((left, right) => left.localeCompare(right)), [products])
   const selectedProductGroupDetails = productCategoryGroups.find(group => group.name === selectedProductGroup)
   const selectedPurifierModel = purifierModels.find(model => model.id === selectedPurifierModelId)
   const selectedCategoryProducts = selectedProductCategory
@@ -205,21 +206,24 @@ export default function Vendors({ productsOnly = false }) {
   function openVendor(vendor = null) {
     setVendorModal(vendor || {})
     setVendorForm(vendor ? {
-      name: vendor.name || '', contact_number: vendor.contact_number || '',
+      name: vendor.name || '', registration_date: vendor.registration_date || '',
+      contact_number: vendor.contact_number || '',
       address: vendor.address || '', gst_number: vendor.gst_number || '', notes: vendor.notes || '',
-    } : emptyVendor)
+    } : { ...emptyVendor, registration_date: todayDate() })
   }
 
   async function saveVendor(event) {
     event.preventDefault()
     const values = {
       name: vendorForm.name.trim(),
+      registration_date: vendorForm.registration_date,
       contact_number: vendorForm.contact_number.trim(),
       address: vendorForm.address.trim(),
       gst_number: vendorForm.gst_number.trim(),
       notes: vendorForm.notes.trim(),
     }
     if (!values.name) return setToast({ message: 'Enter a vendor or shop name.', type: 'warning' })
+    if (!values.registration_date) return setToast({ message: 'Choose a vendor registration date.', type: 'warning' })
     const response = vendorModal?.id
       ? await supabase.from('vendors').update({ ...values, updated_at: new Date().toISOString() }).eq('id', vendorModal.id)
       : await supabase.from('vendors').insert(values)
@@ -234,16 +238,40 @@ export default function Vendors({ productsOnly = false }) {
     setProductForm(product ? {
       vendor_id: product.vendor_id,
       name: product.name || '',
+      category_group: findVendorProductCategoryGroup(productCategoryGroups, product.category)?.name || '',
       category: product.category || '',
+      brand: product.brand || '',
+      adding_brand: false,
       purchase_price: product.purchase_price,
       min_selling_price: product.min_selling_price,
       max_selling_price: product.max_selling_price,
       initial_stock: 0,
       image_url: product.image_url || '',
       description: product.description || '',
-      service_required: product.service_required === true,
       is_active: product.is_active,
     } : { ...emptyProduct, vendor_id: vendorId || vendors.find(vendor => vendor.status !== 'archived')?.id || '' })
+  }
+
+  function chooseProductCategory(groupName) {
+    const group = productCategoryGroups.find(category => category.name === groupName)
+    setProductForm(form => ({
+      ...form,
+      category_group: groupName,
+      category: group?.isCombo ? 'Combo Set' : '',
+      name: productModal.id && !group?.isCombo && form.category !== 'Combo Set' ? form.name : '',
+    }))
+  }
+
+  function chooseProductType(category) {
+    setProductForm(form => ({ ...form, category, name: productModal.id ? form.name : category }))
+  }
+
+  function chooseProductBrand(option) {
+    setProductForm(form => ({
+      ...form,
+      adding_brand: option === ADD_BRAND_OPTION,
+      brand: option.startsWith('brand:') ? option.slice('brand:'.length) : '',
+    }))
   }
 
   async function saveProduct(event) {
@@ -251,6 +279,7 @@ export default function Vendors({ productsOnly = false }) {
     const values = {
       name: productForm.name.trim(),
       category: productForm.category.trim(),
+      brand: productForm.brand.trim(),
       purchase_price: Number(productForm.purchase_price),
       min_selling_price: Number(productForm.min_selling_price),
       max_selling_price: Number(productForm.max_selling_price),
@@ -258,9 +287,12 @@ export default function Vendors({ productsOnly = false }) {
     const initialStock = Number(productForm.initial_stock)
     const validPrices = [values.purchase_price, values.min_selling_price, values.max_selling_price]
     if (!productForm.vendor_id || !vendors.some(vendor => vendor.id === productForm.vendor_id && vendor.status !== 'archived')
-      || !values.name || !values.category || validPrices.some(value => !Number.isFinite(value) || value < 0)
+      || !values.name || !values.category || !productFormGroup || validPrices.some(value => !Number.isFinite(value) || value < 0)
       || (!productModal.id && (!Number.isInteger(initialStock) || initialStock < 0))) {
       return setToast({ message: 'Complete the product details with valid non-negative prices.', type: 'warning' })
+    }
+    if (productForm.adding_brand && !values.brand) {
+      return setToast({ message: 'Enter the new brand name.', type: 'warning' })
     }
     if (values.min_selling_price > values.max_selling_price) {
       return setToast({ message: 'Minimum allowed selling price cannot exceed the maximum allowed selling price.', type: 'warning' })
@@ -272,45 +304,26 @@ export default function Vendors({ productsOnly = false }) {
         vendor_id: productForm.vendor_id,
         image_url: productForm.image_url || null,
         description: productForm.description.trim(),
-        service_required: productForm.service_required === true,
         is_active: productForm.is_active !== false,
         updated_at: new Date().toISOString(),
       }).eq('id', productModal.id)
       if (saveError) return setToast({ message: `Could not save product: ${saveError.message}`, type: 'error' })
     } else {
-      const { data: productId, error: saveError } = await supabase.rpc('create_vendor_product_with_purchase', {
+      const { data: productId, error: saveError } = await supabase.rpc('create_vendor_catalog_product', {
         p_vendor_id: productForm.vendor_id,
         p_name: values.name,
         p_category: values.category,
+        p_brand: values.brand,
         p_purchase_price: values.purchase_price,
-        p_selling_price: values.min_selling_price,
         p_min_selling_price: values.min_selling_price,
         p_max_selling_price: values.max_selling_price,
-        p_initial_stock: 0,
         p_image_url: productForm.image_url || null,
         p_description: productForm.description.trim(),
-        p_payment_plan: 'full_paid',
-        p_paid_amount: 0,
-        p_payment_method: 'cash',
-        p_installment_count: 1,
-        p_first_due_date: todayDate(),
-        p_cheque_number: null,
-        p_bank_name: null,
-        p_cheque_date: null,
-        p_note: '',
       })
       if (saveError) return setToast({ message: `Could not add product: ${saveError.message}`, type: 'error' })
-      const { error: productDetailsError } = await supabase
-        .from('vendor_products')
-        .update({ service_required: productForm.service_required === true })
-        .eq('id', productId)
       setProductModal(null)
       await load()
-      if (productDetailsError) {
-        setToast({ message: `Product was added, but its purifier service setting could not be saved: ${productDetailsError.message}`, type: 'error' })
-      } else {
-        setToast({ message: 'Product added and available in Sales.' })
-      }
+      setToast({ message: 'Product added and available in Sales.' })
       if (initialStock > 0) {
         const { data: createdProduct, error: productError } = await supabase
           .from('vendor_products').select('*').eq('id', productId).single()
@@ -510,7 +523,10 @@ export default function Vendors({ productsOnly = false }) {
                 const summary = vendorPaymentSummary.get(vendor.id)
                 const hasPurchases = purchases.some(purchase => purchase.vendor_id === vendor.id)
                 return <tr key={vendor.id} className="border-t border-gray-100">
-                  <td className="td font-medium">{vendor.name}</td>
+                  <td className="td">
+                    <div className="font-medium">{vendor.name}</div>
+                    <div className="mt-0.5 text-xs text-gray-500">Registered {fmtD(vendor.registration_date || vendor.created_at)}</div>
+                  </td>
                   <td className="td">{vendor.contact_number || '—'}</td>
                   <td className="td">{vendor.gst_number || '—'}</td>
                   <td className="td max-w-xs truncate">{vendor.address || '—'}</td>
@@ -537,7 +553,7 @@ export default function Vendors({ productsOnly = false }) {
 
       {productsOnly && <>
       <div className="flex flex-col sm:flex-row gap-2 mb-3">
-        <input className="input flex-1 text-sm" placeholder="Search products or vendor…" value={search} onChange={event => setSearch(event.target.value)} />
+        <input className="input flex-1 text-sm" placeholder="Search products, brands, or vendors…" value={search} onChange={event => setSearch(event.target.value)} />
         <select className="input sm:w-56 text-sm" value={vendorFilter} onChange={event => setVendorFilter(event.target.value)}>
           <option value="all">All vendors</option>
           {vendors.map(vendor => <option key={vendor.id} value={vendor.id}>{vendor.name}</option>)}
@@ -591,7 +607,10 @@ export default function Vendors({ productsOnly = false }) {
               ) : selectedProductGroupDetails?.isCombo && !selectedPurifierModelId ? (
                 <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                   {purifierModels
-                    .filter(model => !search.trim() || `${model.name} ${model.model}`.toLowerCase().includes(search.trim().toLowerCase()))
+                    .filter(model => !search.trim()
+                      || `${model.name} ${model.model}`.toLowerCase().includes(search.trim().toLowerCase())
+                      || filteredProducts.some(product => product.category === 'Combo Set'
+                        && (product.name === model.name || product.name === model.model)))
                     .map(model => <button key={model.id} type="button" className="rounded-xl border border-gray-100 bg-white p-4 text-left shadow-sm hover:border-brand hover:shadow" onClick={() => setSelectedPurifierModelId(model.id)}>
                       <span className="block font-medium text-slate-800">{model.name}</span>
                       <span className="mt-1 block text-sm text-gray-500">{model.model}</span>
@@ -604,12 +623,13 @@ export default function Vendors({ productsOnly = false }) {
                 <div className="bg-white border border-gray-100 rounded-xl overflow-hidden">
                   <div className="overflow-x-auto">
                     <table className="w-full text-sm min-w-[1150px]">
-                      <thead><tr className="bg-slate-50 text-left"><th className="th">Product</th><th className="th">Category</th><th className="th">Vendor</th><th className="th">Purchase date</th><th className="th">Purchase price</th><th className="th">Allowed selling price range</th><th className="th">Stock</th><th className="th">Status</th><th className="th">Actions</th></tr></thead>
+                      <thead><tr className="bg-slate-50 text-left"><th className="th">Product</th><th className="th">Category</th><th className="th">Brand</th><th className="th">Vendor</th><th className="th">Purchase date</th><th className="th">Purchase price</th><th className="th">Allowed selling price range</th><th className="th">Stock</th><th className="th">Status</th><th className="th">Actions</th></tr></thead>
                       <tbody>{selectedCategoryProducts.map(product => {
                         const archivedVendor = vendors.find(vendor => vendor.id === product.vendor_id)?.status === 'archived'
                         return <tr key={product.id} className="border-t border-gray-100 hover:bg-gray-50">
                           <td className="td"><div className="flex items-center gap-2 min-w-40">{product.image_url && <img src={product.image_url} alt="" className="w-9 h-9 rounded object-cover" />}<span className="font-medium">{product.name}</span></div></td>
                           <td className="td">{product.category}</td>
+                          <td className="td">{product.brand || '—'}</td>
                           <td className="td">{vendorNames.get(product.vendor_id) || '—'}</td>
                           <td className="td">{fmtD(latestProductPurchaseDates.get(product.id))}</td>
                           <td className="td text-green-700">{money(product.purchase_price)}</td>
@@ -637,6 +657,10 @@ export default function Vendors({ productsOnly = false }) {
       {vendorModal !== null &&       <Modal title={vendorModal.id ? 'Edit vendor' : 'Add vendor'} onClose={() => setVendorModal(null)}>
         <form onSubmit={saveVendor} className="space-y-3">
           <div><label className="label">Vendor / Shop Name *</label><input required className="input" value={vendorForm.name} onChange={event => setVendorForm({ ...vendorForm, name: event.target.value })} /></div>
+          <label className="block">
+            <span className="label">Registration date *</span>
+            <input required type="date" className="input" value={vendorForm.registration_date} onChange={event => setVendorForm({ ...vendorForm, registration_date: event.target.value })} />
+          </label>
           <div><label className="label">Contact Number</label><input className="input" value={vendorForm.contact_number} onChange={event => setVendorForm({ ...vendorForm, contact_number: event.target.value })} /></div>
           <div><label className="label">GST Number (optional)</label><input className="input" value={vendorForm.gst_number} onChange={event => setVendorForm({ ...vendorForm, gst_number: event.target.value })} placeholder="e.g. 33ABCDE1234F1Z5" /></div>
           <div><label className="label">Address</label><textarea className="input min-h-20" value={vendorForm.address} onChange={event => setVendorForm({ ...vendorForm, address: event.target.value })} /></div>
@@ -648,27 +672,56 @@ export default function Vendors({ productsOnly = false }) {
       {productModal !== null && <Modal title={productModal.id ? 'Edit vendor product' : 'Add vendor product'} onClose={() => setProductModal(null)} size="lg">
         <form onSubmit={saveProduct} className="space-y-3">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div><label className="label">Vendor *</label><select required className="input" value={productForm.vendor_id} onChange={event => setProductForm({ ...productForm, vendor_id: event.target.value })}><option value="">Select vendor</option>{vendors.filter(vendor => vendor.status !== 'archived').map(vendor => <option key={vendor.id} value={vendor.id}>{vendor.name}</option>)}</select></div>
-            <div><label className="label">{productForm.category === 'Combo Set' ? 'Purifier Model *' : 'Product Name *'}</label>{productForm.category === 'Combo Set' ? (
-              <select required className="input" value={productForm.name} onChange={event => setProductForm({ ...productForm, name: event.target.value })}>
-                <option value="">Select purifier model</option>
-                {productForm.name && !purifierModels.some(model => model.name === productForm.name) && <option value={productForm.name}>{productForm.name}</option>}
-                {purifierModels.map(model => <option key={model.id} value={model.name}>{model.name}{model.model ? ` (${model.model})` : ''}</option>)}
+            <label className="sm:col-span-2"><span className="label">Vendor *</span><select required className="input" value={productForm.vendor_id} onChange={event => setProductForm({ ...productForm, vendor_id: event.target.value })}><option value="">Select vendor</option>{vendors.filter(vendor => vendor.status !== 'archived').map(vendor => <option key={vendor.id} value={vendor.id}>{vendor.name}</option>)}</select></label>
+            <label>
+              <span className="label">Product Category *</span>
+              <select required className="input" value={productForm.category_group} onChange={event => chooseProductCategory(event.target.value)}>
+                <option value="">Select category</option>
+                {productCategoryGroups.map(group => <option key={group.name} value={group.name}>{group.name}</option>)}
               </select>
-            ) : <input required className="input" value={productForm.name} onChange={event => setProductForm({ ...productForm, name: event.target.value })} />}</div>
-            <div><label className="label">Product Category *</label><select required className="input" value={productForm.category} onChange={event => setProductForm({ ...productForm, category: event.target.value, name: event.target.value === 'Combo Set' ? '' : productForm.name })}>
-              <option value="">Select category</option>
-              {productCategoryGroups.map(group => <optgroup key={group.name} label={group.name}>
-                {group.isCombo
-                  ? <option value="Combo Set">Combo Set</option>
-                  : group.categories.map(category => <option key={category} value={category}>{category}</option>)}
-              </optgroup>)}
-            </select></div>
+            </label>
+            {productFormGroup?.isCombo ? (
+              <label>
+                <span className="label">Purifier Model *</span>
+                <select required className="input" value={productForm.name} onChange={event => setProductForm({ ...productForm, name: event.target.value })}>
+                  <option value="">{purifierModels.length ? 'Select purifier model' : 'No purifier models available'}</option>
+                  {productForm.name && !purifierModels.some(model => model.name === productForm.name) && <option value={productForm.name}>{productForm.name}</option>}
+                  {purifierModels.map(model => <option key={model.id} value={model.name}>{model.name}{model.model ? ` (${model.model})` : ''}</option>)}
+                </select>
+              </label>
+            ) : (
+              <>
+                <label>
+                  <span className="label">Product *</span>
+                  <select required disabled={!productFormGroup} className="input disabled:bg-gray-50" value={productForm.category} onChange={event => chooseProductType(event.target.value)}>
+                    <option value="">{productFormGroup ? 'Select product' : 'Choose a category first'}</option>
+                    {productFormGroup?.categories.map(category => <option key={category} value={category}>{category}</option>)}
+                  </select>
+                </label>
+                <label>
+                  <span className="label">Product Name *</span>
+                  <input required disabled={!productForm.category} className="input disabled:bg-gray-50" value={productForm.name} onChange={event => setProductForm({ ...productForm, name: event.target.value })} />
+                </label>
+              </>
+            )}
+            <div className={productFormGroup?.isCombo ? 'sm:col-span-2' : ''}>
+              <label>
+                <span className="label">Brand</span>
+                <select className="input" value={productForm.adding_brand ? ADD_BRAND_OPTION : productForm.brand && `brand:${productForm.brand}`} onChange={event => chooseProductBrand(event.target.value)}>
+                  <option value="">No brand</option>
+                  {productBrands.map(brand => <option key={brand} value={`brand:${brand}`}>{brand}</option>)}
+                  <option value={ADD_BRAND_OPTION}>Add a new brand</option>
+                </select>
+              </label>
+              {productForm.adding_brand && <label className="mt-2 block">
+                <span className="label">New Brand Name *</span>
+                <input required className="input" value={productForm.brand} onChange={event => setProductForm({ ...productForm, brand: event.target.value })} />
+              </label>}
+            </div>
             <div><label className="label">Purchase Price (PP)</label><input required type="number" min="0" step="0.01" className="input" value={productForm.purchase_price} onChange={event => setProductForm({ ...productForm, purchase_price: event.target.value })} /></div>
             <div><label className="label">Minimum Allowed SP</label><input required type="number" min="0" step="0.01" className="input" value={productForm.min_selling_price} onChange={event => setProductForm({ ...productForm, min_selling_price: event.target.value })} /></div>
             <div><label className="label">Maximum Allowed SP</label><input required type="number" min="0" step="0.01" className="input" value={productForm.max_selling_price} onChange={event => setProductForm({ ...productForm, max_selling_price: event.target.value })} /></div>
             {!productModal.id && <div><label className="label">Initial Stock Quantity</label><input type="number" min="0" step="1" className="input" value={productForm.initial_stock} onChange={event => setProductForm({ ...productForm, initial_stock: event.target.value })} /></div>}
-            <label className="sm:col-span-2 flex items-center gap-2 text-sm"><input type="checkbox" checked={productForm.service_required === true} onChange={event => setProductForm({ ...productForm, service_required: event.target.checked })} /> Schedule purifier service reminders (first due 60 days after sale)</label>
             <div className="sm:col-span-2"><label className="label">Product Image (optional)</label><input type="file" accept="image/*" className="input" onChange={event => void updateImage(event)} />{productForm.image_url && <div className="mt-2 flex items-center gap-3"><img src={productForm.image_url} alt="Product preview" className="w-16 h-16 rounded object-cover" /><button type="button" className="text-xs text-red-600" onClick={() => setProductForm({ ...productForm, image_url: '' })}>Remove image</button></div>}</div>
             <div className="sm:col-span-2"><label className="label">Description / Notes</label><textarea className="input min-h-20" value={productForm.description} onChange={event => setProductForm({ ...productForm, description: event.target.value })} /></div>
             {productModal.id && <label className="sm:col-span-2 flex items-center gap-2 text-sm"><input type="checkbox" checked={productForm.is_active !== false} onChange={event => setProductForm({ ...productForm, is_active: event.target.checked })} /> Available for sale</label>}

@@ -1,6 +1,7 @@
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import { AuthProvider, useAuth } from './context/AuthContext'
 import { BusinessProvider } from './context/BusinessContext'
+import { SERVICE_TEAM_ROLES } from './lib/roles'
 import Layout from './components/Layout'
 import Login      from './pages/Login'
 import Dashboard  from './pages/Dashboard'
@@ -70,7 +71,7 @@ function AppRoutes() {
         <Route path="vendor-payments" element={<Protected roles={['admin','manager']}><VendorPayments /></Protected>} />
         <Route path="inventory"  element={<Protected roles={['admin','manager']}><Inventory /></Protected>} />
         <Route path="jobs"       element={<Jobs />} />
-        <Route path="tracker"    element={<Protected roles={['admin','manager','technician']}><TechTracker /></Protected>} />
+        <Route path="tracker"    element={<Protected roles={['admin', 'manager', ...SERVICE_TEAM_ROLES]}><TechTracker /></Protected>} />
         <Route path="analytics"  element={<Protected roles={['admin','manager']}><Analytics /></Protected>} />
         <Route path="customers"  element={<Customers />} />
         <Route path="next-service" element={<NextService />} />

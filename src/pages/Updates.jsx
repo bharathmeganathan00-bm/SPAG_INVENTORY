@@ -200,6 +200,7 @@ export default function Updates() {
               <option value="manager">Manager</option>
               <option value="admin">Admin</option>
               <option value="technician">Technician</option>
+              <option value="staff">Staff</option>
             </select>
           </div>
 
