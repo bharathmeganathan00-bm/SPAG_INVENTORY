@@ -25,6 +25,7 @@ import AttendanceDashboard from './pages/AttendanceDashboard'
 import LeavePermission from './pages/LeavePermission'
 import Enquiry from './pages/Enquiry'
 import NextService from './pages/NextService'
+import Warranty from './pages/Warranty'
 import Settings from './pages/Settings'
 import TenantControl from './pages/TenantControl'
 import PlatformSettings from './pages/PlatformSettings'
@@ -75,6 +76,7 @@ function AppRoutes() {
         <Route path="analytics"  element={<Protected roles={['admin','manager']}><Analytics /></Protected>} />
         <Route path="customers"  element={<Customers />} />
         <Route path="next-service" element={<NextService />} />
+        <Route path="warranty" element={<Protected roles={['admin', 'manager', ...SERVICE_TEAM_ROLES]}><Warranty /></Protected>} />
         <Route path="settings" element={<Protected roles={['admin']}><Settings /></Protected>} />
         <Route path="tenant-control" element={<PlatformOwnerOnly><TenantControl /></PlatformOwnerOnly>} />
         <Route path="tenant-activity" element={<PlatformOwnerOnly><TenantActivity /></PlatformOwnerOnly>} />

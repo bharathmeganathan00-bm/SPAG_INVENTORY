@@ -15,6 +15,7 @@ const NAV = [
   { to:'/customers',   label:'Customers',    icon:'👥', roles:WORKSPACE_ROLES },
   { to:'/enquiry',     label:'Enquiries',    icon:'⌕', roles:['admin','manager'] },
   { to:'/next-service',label:'Next Service', icon:'◷', roles:WORKSPACE_ROLES },
+  { to:'/warranty',    label:'Warranty',     icon:'◇', roles:WORKSPACE_ROLES },
   { to:'/jobs',        label:'Service jobs', icon:'⌁', roles:WORKSPACE_ROLES },
   { to:'/tracker',     label:'Tech Tracker', icon:'◉', roles:WORKSPACE_ROLES },
   { to:'/emi',         label:'EMI',          icon:'💳', roles:['admin','manager'] },
